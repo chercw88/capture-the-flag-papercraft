@@ -15,11 +15,12 @@ OUT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 os.makedirs(OUT_DIR, exist_ok=True)
 
 
-def tileable_value_noise(size: int, grid: int, seed: int = 0) -> np.ndarray:
+def tileable_value_noise_2d(size: int, grid_y: int, grid_x: int, seed: int = 0) -> np.ndarray:
+    """Seamless 2D value noise with independent Y/X frequencies (ideal for anisotropic wood grain!)."""
     rng = np.random.default_rng(seed)
-    base = rng.random((grid, grid), dtype=np.float32)
-    y = np.linspace(0, grid, size, endpoint=False, dtype=np.float32)
-    x = np.linspace(0, grid, size, endpoint=False, dtype=np.float32)
+    base = rng.random((grid_y, grid_x), dtype=np.float32)
+    y = np.linspace(0, grid_y, size, endpoint=False, dtype=np.float32)
+    x = np.linspace(0, grid_x, size, endpoint=False, dtype=np.float32)
     yi = np.floor(y).astype(np.int32)
     xi = np.floor(x).astype(np.int32)
     yf = y - yi
@@ -28,10 +29,10 @@ def tileable_value_noise(size: int, grid: int, seed: int = 0) -> np.ndarray:
     yf = yf * yf * (3.0 - 2.0 * yf)
     xf = xf * xf * (3.0 - 2.0 * xf)
 
-    y0 = yi % grid
-    y1 = (yi + 1) % grid
-    x0 = xi % grid
-    x1 = (xi + 1) % grid
+    y0 = yi % grid_y
+    y1 = (yi + 1) % grid_y
+    x0 = xi % grid_x
+    x1 = (xi + 1) % grid_x
 
     v00 = base[np.ix_(y0, x0)]
     v10 = base[np.ix_(y0, x1)]
@@ -41,6 +42,10 @@ def tileable_value_noise(size: int, grid: int, seed: int = 0) -> np.ndarray:
     top = v00 * (1.0 - xf[None, :]) + v10 * xf[None, :]
     bot = v01 * (1.0 - xf[None, :]) + v11 * xf[None, :]
     return top * (1.0 - yf[:, None]) + bot * yf[:, None]
+
+
+def tileable_value_noise(size: int, grid: int, seed: int = 0) -> np.ndarray:
+    return tileable_value_noise_2d(size, grid, grid, seed=seed)
 
 
 def fbm_tileable(size: int, octaves, seed: int = 42) -> np.ndarray:
@@ -76,72 +81,88 @@ def add_paper_fibers(size: int, count: int, seed: int = 101) -> np.ndarray:
         x0 = rng.uniform(0, size)
         y0 = rng.uniform(0, size)
         angle = rng.uniform(0, 2.0 * math.pi)
-        length = rng.uniform(size * 0.015, size * 0.055)
-        bend = rng.uniform(-0.35, 0.35)
+        length = rng.uniform(size * 0.014, size * 0.052)
+        bend = rng.uniform(-0.38, 0.38)
         xm = x0 + math.cos(angle) * length * 0.5 - math.sin(angle) * length * bend * 0.4
         ym = y0 + math.sin(angle) * length * 0.5 + math.cos(angle) * length * bend * 0.4
         x1 = x0 + math.cos(angle) * length
         y1 = y0 + math.sin(angle) * length
-        val = int(rng.choice([92, 108, 148, 166]))
+        val = int(rng.choice([88, 106, 150, 170]))
         width = int(rng.choice([1, 1, 1, 2]))
         for ox in (-size, 0, size):
             for oy in (-size, 0, size):
                 pts = [(x0 + ox, y0 + oy), (xm + ox, ym + oy), (x1 + ox, y1 + oy)]
                 draw.line(pts, fill=val, width=width)
-    img = img.filter(ImageFilter.GaussianBlur(radius=0.55))
+    img = img.filter(ImageFilter.GaussianBlur(radius=0.48))
     return (np.asarray(img, dtype=np.float32) - 128.0) / 128.0
 
 
 def generate_cotton_paper():
     size = 512
-    coarse = fbm_tileable(size, [(8, 0.45), (16, 0.30), (32, 0.15), (64, 0.10)], seed=11)
-    fine = fbm_tileable(size, [(64, 0.5), (128, 0.35), (256, 0.15)], seed=23)
-    fibers = add_paper_fibers(size, count=1400, seed=37)
+    coarse = fbm_tileable(size, [(8, 0.42), (16, 0.30), (32, 0.18), (64, 0.10)], seed=11)
+    fine = fbm_tileable(size, [(64, 0.48), (128, 0.34), (256, 0.18)], seed=23)
+    fibers = add_paper_fibers(size, count=1850, seed=37)
 
     # Neutral bright cotton paper albedo (multiplied by tint in shader)
-    # Slight warm fiber speckle so white paper feels rich & handmade
-    base = 0.935 + (coarse - 0.5) * 0.085 + (fine - 0.5) * 0.045 + fibers * 0.045
+    # Slight warm handmade cotton rag speckle & subtle felt-press grain
+    base = 0.938 + (coarse - 0.5) * 0.088 + (fine - 0.5) * 0.052 + fibers * 0.050
     rng = np.random.default_rng(77)
-    flecks = (rng.random((size, size)) > 0.992).astype(np.float32) * 0.06
-    r = np.clip((base + 0.012 - flecks * 0.8) * 255, 0, 255)
-    g = np.clip((base + 0.004 - flecks * 1.1) * 255, 0, 255)
-    b = np.clip((base - 0.012 - flecks * 1.4) * 255, 0, 255)
+    flecks = (rng.random((size, size)) > 0.990).astype(np.float32) * 0.068
+    r = np.clip((base + 0.012 - flecks * 0.78) * 255, 0, 255)
+    g = np.clip((base + 0.004 - flecks * 1.08) * 255, 0, 255)
+    b = np.clip((base - 0.012 - flecks * 1.38) * 255, 0, 255)
     albedo = np.stack([r, g, b], axis=-1).astype(np.uint8)
     Image.fromarray(albedo, "RGB").save(os.path.join(OUT_DIR, "paper_grain_albedo.png"))
 
-    # Tactile normal map from cold-press tooth + fibers
-    height = coarse * 0.35 + fine * 0.45 + fibers * 0.30
-    normal = height_to_normal(height, strength=3.4)
+    # Tactile normal map from cold-press tooth + crisp cotton pulp fibers
+    height = coarse * 0.32 + fine * 0.46 + fibers * 0.34
+    normal = height_to_normal(height, strength=3.8)
     Image.fromarray(normal, "RGB").save(os.path.join(OUT_DIR, "paper_grain_normal.png"))
-    print("Generated paper_grain_albedo.png & paper_grain_normal.png")
+
+    # Seamless matte cotton paper roughness map in exact physical range [0.82 .. 0.96]
+    # Raised pulp fibers & gentle pressed crests have subtle soft sheen (~0.83),
+    # while recessed cold-press tooth pores stay deeply matte (~0.95)!
+    rough_field = 1.0 - (coarse * 0.35 + fine * 0.45 + np.clip(fibers * 0.65 + 0.5, 0.0, 1.0) * 0.20)
+    r_min, r_max = float(rough_field.min()), float(rough_field.max())
+    rough_norm = (rough_field - r_min) / max(r_max - r_min, 1e-6)
+    rough_val = 0.82 + rough_norm * 0.14  # Exact 0.82 .. 0.96 range
+    rough_u8 = np.clip(np.round(rough_val * 255.0), 209, 245).astype(np.uint8)
+    rough_rgb = np.stack([rough_u8, rough_u8, rough_u8], axis=-1)
+    Image.fromarray(rough_rgb, "RGB").save(os.path.join(OUT_DIR, "paper_roughness.png"))
+    print("Generated paper_grain_albedo.png, paper_grain_normal.png & paper_roughness.png (0.82..0.96)")
 
 
 def generate_corrugated_cardboard():
     size = 512
-    coarse = fbm_tileable(size, [(8, 0.4), (24, 0.35), (64, 0.25)], seed=51)
-    fibers = add_paper_fibers(size, count=1800, seed=63)
-    # Corrugation flute ribs along X
+    coarse = fbm_tileable(size, [(8, 0.38), (24, 0.34), (64, 0.28)], seed=51)
+    fine = fbm_tileable(size, [(96, 0.6), (192, 0.4)], seed=59)
+    fibers = add_paper_fibers(size, count=2100, seed=63)
+    # Corrugation flute ribs along X (seamless 24 cycles across tile)
     x = np.linspace(0, 2.0 * math.pi * 24.0, size, endpoint=False, dtype=np.float32)
-    flute = (np.sin(x)[None, :] * 0.5 + 0.5)
-    flute_soft = np.power(flute, 1.35)
+    flute = np.sin(x)[None, :] * 0.5 + 0.5
+    flute_soft = np.power(flute, 1.30)
+
+    # Organic recycled kraft wood-pulp flecks
+    rng = np.random.default_rng(157)
+    kraft_flecks = (rng.random((size, size)) > 0.985).astype(np.float32) * 0.11
 
     # Warm kraft brown cardboard palette
-    val = 0.92 + (coarse - 0.5) * 0.14 + (flute_soft - 0.5) * 0.09 + fibers * 0.06
-    r = np.clip(val * 204, 0, 255)
-    g = np.clip(val * 161, 0, 255)
+    val = 0.92 + (coarse - 0.5) * 0.14 + (fine - 0.5) * 0.05 + (flute_soft - 0.5) * 0.10 + fibers * 0.065 - kraft_flecks
+    r = np.clip(val * 206, 0, 255)
+    g = np.clip(val * 162, 0, 255)
     b = np.clip(val * 114, 0, 255)
     albedo = np.stack([r, g, b], axis=-1).astype(np.uint8)
     Image.fromarray(albedo, "RGB").save(os.path.join(OUT_DIR, "cardboard_albedo.png"))
 
-    height = flute_soft * 0.55 + coarse * 0.25 + fibers * 0.25
-    normal = height_to_normal(height, strength=4.2)
+    height = flute_soft * 0.58 + coarse * 0.22 + fine * 0.12 + fibers * 0.26
+    normal = height_to_normal(height, strength=4.5)
     Image.fromarray(normal, "RGB").save(os.path.join(OUT_DIR, "cardboard_normal.png"))
     print("Generated cardboard_albedo.png & cardboard_normal.png")
 
 
 def generate_craft_table():
     size = 1024
-    # Rich seamless warm studio walnut planks with subtle plank bevel seams & natural cathedral grain
+    # Rich seamless warm studio walnut planks with crisp bevel seams & silky anisotropic grain
     y = np.linspace(0, 1.0, size, endpoint=False, dtype=np.float32)
     x = np.linspace(0, 1.0, size, endpoint=False, dtype=np.float32)
 
@@ -156,9 +177,12 @@ def generate_craft_table():
 
     warp = fbm_tileable(size, [(2, 0.55), (4, 0.30), (8, 0.15)], seed=91)
     fine = fbm_tileable(size, [(16, 0.45), (48, 0.35), (128, 0.20)], seed=95)
-    # Fine longitudinal walnut pore fibers (stretched along X)
-    streaks_low = np.repeat(fbm_tileable(256, [(64, 0.5), (128, 0.5)], seed=133), 4, axis=0)
-    streaks = np.repeat(streaks_low[:, :256], 4, axis=1)
+    # Full-resolution silky longitudinal walnut pore fibers (stretched smoothly along X, zero blockiness!)
+    streaks = (
+        tileable_value_noise_2d(size, grid_y=128, grid_x=12, seed=133) * 0.52
+        + tileable_value_noise_2d(size, grid_y=256, grid_x=24, seed=149) * 0.32
+        + tileable_value_noise_2d(size, grid_y=512, grid_x=48, seed=167) * 0.16
+    )
 
     # Staggered wood grain per plank so planks feel genuinely milled & joined
     grain = np.zeros((size, size), dtype=np.float32)
@@ -174,7 +198,7 @@ def generate_craft_table():
         yy = y[rows, None]
         # Subtle elongated studio walnut rings + crisp straight wood grain fibers
         cathedral = np.sin((yy * 24.0 + w_shifted * 1.15) * 2.0 * math.pi + plank_phase[p]) * 0.5 + 0.5
-        grain[rows, :] = cathedral * 0.34 + s_shifted * 0.44 + f_shifted * 0.22
+        grain[rows, :] = cathedral * 0.34 + s_shifted * 0.46 + f_shifted * 0.20
         tone_map[rows, :] = plank_tone[p]
 
         # Horizontal plank bevel groove
@@ -198,7 +222,7 @@ def generate_craft_table():
     Image.fromarray(albedo, "RGB").save(os.path.join(OUT_DIR, "craft_table_albedo.png"))
 
     height = grain * 0.65 - seam_mask * 0.55
-    normal = height_to_normal(height, strength=2.6)
+    normal = height_to_normal(height, strength=2.8)
     Image.fromarray(normal, "RGB").save(os.path.join(OUT_DIR, "craft_table_normal.png"))
     print("Generated 1024x1024 walnut plank craft_table_albedo.png & craft_table_normal.png")
 

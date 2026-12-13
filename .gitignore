@@ -2,3 +2,7 @@
 build/
 *.tmp
 .DS_Store
+web_threejs/node_modules/
+web_threejs/dist/
+web_threejs/screenshots/
+blender/__pycache__/

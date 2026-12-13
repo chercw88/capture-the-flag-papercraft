@@ -123,6 +123,55 @@ def add_icosphere(bm, subdivisions=1, radius=0.5, scale=(1, 1, 1), center=(0, 0,
     bmesh.ops.create_icosphere(bm, subdivisions=subdivisions, radius=radius, matrix=mat)
 
 
+def add_tube_segment(bm, p0, p1, radius1=0.04, radius2=None, segments=6):
+    """Creates a faceted prism tube aligned cleanly from 3D point p0 to p1."""
+    if radius2 is None:
+        radius2 = radius1
+    v0 = Vector(p0)
+    v1 = Vector(p1)
+    delta = v1 - v0
+    length = delta.length
+    if length < 1e-5:
+        return
+    mid = (v0 + v1) * 0.5
+    quat = Vector((0.0, 0.0, 1.0)).rotation_difference(delta.normalized())
+    mat = Matrix.Translation(mid) @ quat.to_matrix().to_4x4()
+    bmesh.ops.create_cone(
+        bm,
+        cap_ends=True,
+        cap_tris=False,
+        segments=segments,
+        radius1=radius1,
+        radius2=radius2,
+        depth=length,
+        matrix=mat,
+    )
+
+
+def add_pleated_cone(bm, pleats=8, r_outer=1.0, r_inner=0.78, r_top=0.04, height=1.0, center=(0, 0, 0), rot_z=0.0):
+    """Creates an origami accordion-pleated star-skirt cone (alternating outer ridges & tucked valleys)."""
+    n = pleats * 2
+    half_h = height * 0.5
+    bot_verts = []
+    top_verts = []
+    xf = Matrix.Translation(center) @ Euler((0.0, 0.0, rot_z), 'XYZ').to_matrix().to_4x4()
+    for i in range(n):
+        a = 2.0 * math.pi * i / n
+        r_b = r_outer if (i % 2 == 0) else r_inner
+        r_t = r_top if (i % 2 == 0) else r_top * 0.78
+        z_b = -half_h + (0.0 if (i % 2 == 0) else height * 0.06)
+        vb = bm.verts.new(xf @ Vector((math.cos(a) * r_b, math.sin(a) * r_b, z_b)))
+        vt = bm.verts.new(xf @ Vector((math.cos(a) * r_t, math.sin(a) * r_t, half_h)))
+        bot_verts.append(vb)
+        top_verts.append(vt)
+    bm.verts.ensure_lookup_table()
+    for i in range(n):
+        j = (i + 1) % n
+        bm.faces.new((bot_verts[i], bot_verts[j], top_verts[j], top_verts[i]))
+    bm.faces.new(tuple(reversed(bot_verts)))
+    bm.faces.new(tuple(top_verts))
+
+
 def create_empty(name: str, location=(0, 0, 0), parent=None, collection=None):
     emp = bpy.data.objects.new(name, None)
     emp.location = location

@@ -10,8 +10,8 @@ signal stick_pressed()
 
 @export var accent_color: Color = GameState.COL_RED_PRIMARY
 @export var is_aim_stick: bool = false
-@export var max_radius: float = 72.0
-@export var knob_radius: float = 33.0
+@export var max_radius: float = 108.0
+@export var knob_radius: float = 44.0
 @export var deadzone: float = 0.08
 @export var manual_drag_threshold_px: float = 10.0
 @export var follow_thumb: bool = true
@@ -36,7 +36,7 @@ var _raw_aim_dist: float = 0.0
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	if is_aim_stick:
-		max_radius = maxf(max_radius, 86.0)
+		max_radius = maxf(max_radius, 108.0)
 		manual_drag_threshold_px = 10.0
 	_base_center = size * 0.5
 	resized.connect(func(): if not is_pressed: _base_center = size * 0.5)

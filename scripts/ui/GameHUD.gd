@@ -507,18 +507,20 @@ func _build_ui() -> void:
 	_touch_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_touch_layer)
 
-	# Left Movement Virtual Joystick (generous thumb landing zone with notch-safe margin!)
+	# Left Movement Virtual Joystick (large 108px wheel & generous 332x310 thumb landing zone!)
 	_move_stick = PaperJoystick.new()
 	_move_stick.accent_color = GameState.COL_RED_PRIMARY
 	_move_stick.is_aim_stick = false
+	_move_stick.max_radius = 108.0
+	_move_stick.knob_radius = 44.0
 	_move_stick.deadzone = 0.08
 	_move_stick.anchor_left = 0.0
 	_move_stick.anchor_top = 1.0
 	_move_stick.anchor_bottom = 1.0
-	_move_stick.offset_left = 20
-	_move_stick.offset_right = 304
-	_move_stick.offset_top = -280
-	_move_stick.offset_bottom = -16
+	_move_stick.offset_left = 16
+	_move_stick.offset_right = 348
+	_move_stick.offset_top = -320
+	_move_stick.offset_bottom = -10
 	_move_stick.stick_changed.connect(func(v: Vector2, active: bool):
 		if is_instance_valid(match_ctrl):
 			match_ctrl.touch_move_vec = v
@@ -526,11 +528,12 @@ func _build_ui() -> void:
 	)
 	_touch_layer.add_child(_move_stick)
 
-	# Right Manual Aim & Fire Virtual Joystick (larger 86px lever + angular smoothing!)
+	# Right Manual Aim & Fire Virtual Joystick (large 108px wheel + angular smoothing!)
 	_aim_stick = PaperJoystick.new()
 	_aim_stick.accent_color = GameState.COL_GOLD
 	_aim_stick.is_aim_stick = true
-	_aim_stick.max_radius = 86.0
+	_aim_stick.max_radius = 108.0
+	_aim_stick.knob_radius = 44.0
 	_aim_stick.follow_thumb = false
 	_aim_stick.manual_drag_threshold_px = 10.0
 	_aim_stick.deadzone = 0.06
@@ -538,10 +541,10 @@ func _build_ui() -> void:
 	_aim_stick.anchor_right = 1.0
 	_aim_stick.anchor_top = 1.0
 	_aim_stick.anchor_bottom = 1.0
-	_aim_stick.offset_left = -312
-	_aim_stick.offset_right = -18
-	_aim_stick.offset_top = -286
-	_aim_stick.offset_bottom = -14
+	_aim_stick.offset_left = -348
+	_aim_stick.offset_right = -16
+	_aim_stick.offset_top = -320
+	_aim_stick.offset_bottom = -10
 	_aim_stick.stick_pressed.connect(func():
 		if is_instance_valid(match_ctrl):
 			match_ctrl.notify_touch_aim_tap()
@@ -554,7 +557,7 @@ func _build_ui() -> void:
 	)
 	_touch_layer.add_child(_aim_stick)
 
-	# Large Tactile Paper-Cut DASH / JUMP! Button (multi-touch safe while holding left move stick!)
+	# Large Tactile Paper-Cut DASH / JUMP! Button (shifted cleanly above larger right aim wheel!)
 	_dash_btn = Button.new()
 	_dash_btn.text = "DASH"
 	_dash_btn.anchor_left = 1.0
@@ -563,8 +566,8 @@ func _build_ui() -> void:
 	_dash_btn.anchor_bottom = 1.0
 	_dash_btn.offset_left = -144
 	_dash_btn.offset_right = -32
-	_dash_btn.offset_top = -372
-	_dash_btn.offset_bottom = -296
+	_dash_btn.offset_top = -418
+	_dash_btn.offset_bottom = -342
 	PaperStyle.style_button(_dash_btn, GameState.COL_RED_PRIMARY, GameState.COL_PAPER_WHITE, 18, 22)
 	_dash_btn.gui_input.connect(func(ev: InputEvent):
 		if ev is InputEventScreenTouch:
@@ -1074,7 +1077,7 @@ func _process(delta: float) -> void:
 			ptr.visible = true
 			if behind:
 				sp = vp_size - sp
-			var max_y := vp_size.y - (420.0 if GameState.show_touch_controls else 95.0)
+			var max_y := vp_size.y - (468.0 if GameState.show_touch_controls else 95.0)
 			var clamped := Vector2(
 				clampf(sp.x, pad.x, vp_size.x - pad.x - ptr.size.x),
 				clampf(sp.y, 116.0, maxf(130.0, max_y))

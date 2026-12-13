@@ -29,11 +29,22 @@ var _dash_peak_speed: float = 0.0
 var _failed: bool = false
 
 
+func _cleanup_audio_before_quit() -> void:
+	AudioManager.stop_bgm()
+	for c in AudioManager.get_children():
+		if c is AudioStreamPlayer:
+			var ap := c as AudioStreamPlayer
+			ap.stop()
+			ap.stream = null
+	AudioManager._sfx.clear()
+
+
 func _fail(msg: String) -> void:
 	if _failed:
 		return
 	_failed = true
 	printerr("FAIL: ", msg)
+	_cleanup_audio_before_quit()
 	get_tree().quit(1)
 
 
@@ -58,7 +69,8 @@ func _ready() -> void:
 	if not _check(_match.fighters.size() == 6, "Expected 3v3 = 6 fighters!"): return
 	if not _check(_match.flags.size() == 2, "Expected 2 flags!"): return
 
-	# 1. Verify A* pathfinding across the diorama around center monument & barricades
+	# 1. Verify A* pathfinding across the diorama around center monument & barricades + enlarged touch wheels
+	if not _check(_hud._move_stick.max_radius >= 100.0 and _hud._aim_stick.max_radius >= 100.0, "Expected enlarged touch wheels (max_radius >= 100)!"): return
 	var path := _match.arena_grid.find_path(_match.arena_builder.red_base_pos, _match.arena_builder.blue_base_pos)
 	if not _check(path.size() >= 4, "A* path between bases failed!"): return
 	print("PASS: 3v3 spawn (6 fighters, 2 flags) & A* pathfinding (", path.size(), " waypoints)")
@@ -379,7 +391,7 @@ func _physics_process(delta: float) -> void:
 
 	match _phase:
 		0:
-			# Wait up to 0.65s for real enemy paintball to travel 6m (~0.23s) and hit player
+			# Wait up to 0.75s for real enemy paintball to travel 6m (~0.33s at 18 u/s) and hit player
 			if p.hp < _player_hp_before - 0.1:
 				if not _check(is_equal_approx(p.hp, 80.0), "Expected player HP 80 after 1 enemy paintball hit, got %s" % str(p.hp)): return
 				if not _check(_hud._hp_lbl.text == "80", "HUD HP label failed to update to '80' (got '%s')" % _hud._hp_lbl.text): return
@@ -388,7 +400,7 @@ func _physics_process(delta: float) -> void:
 				if not _check(p._hp_fill_quad.size.x < 1.0, "Overhead 3D HP bar quad failed to shrink! size.x=%s" % str(p._hp_fill_quad.size.x)): return
 				print("PASS: Real enemy Paintball (6m) hit player -> HP 100 -> ", p.hp, " (HUD & 3D bar updated)")
 				_setup_phase(1)
-			elif _phase_t > 0.65:
+			elif _phase_t > 0.75:
 				_fail("Real enemy Paintball (6m) failed to reduce player HP! Player HP stayed at %s" % str(p.hp))
 
 		1:
@@ -401,8 +413,8 @@ func _physics_process(delta: float) -> void:
 				_fail("Close-range real Paintball (1.05m) missed player! HP stayed at %s" % str(p.hp))
 
 		2:
-			# Cover block check: after 0.45s paintball must have struck center monument, player HP unchanged!
-			if _phase_t > 0.45:
+			# Cover block check: after 0.55s paintball must have struck center monument, player HP unchanged!
+			if _phase_t > 0.55:
 				if not _check(is_equal_approx(p.hp, _player_hp_before), "Paintball passed through center cover wall! HP changed from %s to %s" % [str(_player_hp_before), str(p.hp)]): return
 				print("PASS: Cover wall reliably blocked real Paintball (HP stayed ", p.hp, ")")
 				_setup_phase(3)
@@ -422,7 +434,7 @@ func _physics_process(delta: float) -> void:
 				if not _check(not _match.auto_fire_enabled and not _match.auto_aim_enabled, "Auto-aim/auto-fire flags must be false!"): return
 				var expected_dir := Vector3(cos(deg_to_rad(28.0)), 0.0, sin(deg_to_rad(28.0))).normalized()
 				if not _check(p.aim_dir.dot(expected_dir) > 0.999, "Manual aim deviated from stick direction! aim_dir=%s" % str(p.aim_dir)): return
-			if _phase_t >= 0.45:
+			if _phase_t >= 0.50:
 				if not _check(is_equal_approx(_target_enemy.hp, _enemy_hp_before), "Off-axis shot hit enemy despite auto-aim being OFF!"): return
 				print("PASS: Auto-aim & auto-fire verified OFF (pure manual aim direction preserved)")
 				_setup_phase(5)
@@ -438,7 +450,7 @@ func _physics_process(delta: float) -> void:
 				_fail("Direct manual aim failed to hit/KO enemy! is_alive=%s hp=%s" % [str(_target_enemy.is_alive), str(_target_enemy.hp)])
 
 		6:
-			# Sample velocity ramp & wall sliding + camera follow
+			# Sample velocity ramp & wall sliding + camera follow (20% calmer pace: dx > 1.7m in 0.70s)
 			var spd := Vector2(p.velocity.x, p.velocity.z).length()
 			_vel_samples.append(spd)
 			var cam_pos := _match.camera_rig.camera.global_position
@@ -447,23 +459,23 @@ func _physics_process(delta: float) -> void:
 
 			if _phase_t >= 0.70:
 				var dx := p.global_position.x - _wall_start_x
-				if not _check(dx > 2.2, "Player snagged on barricade instead of sliding smoothly along X! dx=%s pos=%s" % [str(dx), str(p.global_position)]): return
+				if not _check(dx > 1.7, "Player snagged on barricade instead of sliding smoothly along X! dx=%s pos=%s" % [str(dx), str(p.global_position)]): return
 				if not _check(_vel_samples.size() >= 10 and _vel_samples[0] < _vel_samples[5], "Movement velocity did not ramp smoothly!"): return
 				if not _check(_max_cam_step < 0.45, "Camera follow jumped sharply during movement! max_step=%s" % str(_max_cam_step)): return
 				print("PASS: Smooth movement velocity ramp, diagonal wall slide (dx=%.2fm), & smooth camera (max_step=%.3fm)" % [dx, _max_cam_step])
 				_setup_phase(7)
 
 		7:
-			# Dash burst & smooth ease-out + 180-deg aim flip camera smoothness
+			# Dash burst & smooth ease-out + 180-deg aim flip camera smoothness (20% calmer: peak ~13.46, duration 0.32s)
 			var spd := Vector2(p.velocity.x, p.velocity.z).length()
 			_dash_peak_speed = maxf(_dash_peak_speed, spd)
 			var cam_pos := _match.camera_rig.camera.global_position
 			_max_cam_step = maxf(_max_cam_step, cam_pos.distance_to(_cam_prev_pos))
 			_cam_prev_pos = cam_pos
 
-			if _phase_t >= 0.35:
-				if not _check(_dash_peak_speed > 15.0, "Dash did not reach burst speed! peak=%s" % str(_dash_peak_speed)): return
-				if not _check(spd < 12.5 and spd > 5.0, "Dash did not ease smoothly back into run speed! end_spd=%s" % str(spd)): return
+			if _phase_t >= 0.44:
+				if not _check(_dash_peak_speed > 12.0, "Dash did not reach burst speed! peak=%s" % str(_dash_peak_speed)): return
+				if not _check(spd < 10.5 and spd > 4.0, "Dash did not ease smoothly back into run speed! end_spd=%s" % str(spd)): return
 				if not _check(_max_cam_step < 0.55, "Camera snapped abruptly during dash/aim flip! max_step=%s" % str(_max_cam_step)): return
 				print("PASS: Clean dash burst (peak=%.1f -> end=%.1f u/s) & jitter-free camera follow (max_step=%.3fm)" % [_dash_peak_speed, spd, _max_cam_step])
 				_setup_phase(8)
@@ -475,12 +487,12 @@ func _physics_process(delta: float) -> void:
 				if not _check(_hud._powerup_banner.visible, "Superpower HUD banner did not appear on pickup!"): return
 				print("PASS: Random superpower spawning (3 spots) & pickup collection verified (IMMUNITY activated + HUD banner visible)")
 				_setup_phase(9)
-			elif _phase_t > 0.65:
+			elif _phase_t > 0.75:
 				_fail("Player failed to collect nearby superpower pickup!")
 
 		9:
-			# Real enemy paintball travels 5.2m (~0.23s) and hits immune player -> HP MUST stay 100!
-			if _phase_t > 0.45:
+			# Real enemy paintball travels 5.2m (~0.29s at 18 u/s) and hits immune player -> HP MUST stay 100!
+			if _phase_t > 0.50:
 				if not _check(is_equal_approx(p.hp, 100.0), "IMMUNITY superpower failed to block real enemy paintball! HP dropped to %s" % str(p.hp)): return
 				if not _check(p.has_powerup(PowerupPickup.Type.IMMUNITY) and p.powerup_timer > 4.0, "IMMUNITY timer should still be >4s! timer=%s" % str(p.powerup_timer)): return
 				print("PASS: 5s IMMUNITY superpower blocked real enemy Paintball (HP stayed ", p.hp, ", timer=", snappedf(p.powerup_timer, 0.01), "s)")
@@ -488,16 +500,16 @@ func _physics_process(delta: float) -> void:
 
 		10:
 			# Wait for Twin-Shot parallel paintballs to strike target enemy (both deal 18 dmg = 36 dmg total!)
-			if _phase_t > 0.42:
+			if _phase_t > 0.50:
 				var dmg_dealt := _enemy_hp_before - _target_enemy.hp
 				if not _check(dmg_dealt >= 35.5, "TWIN_SHOT parallel paintballs should deal 36 dmg (2x18), got %.1f dmg (enemy HP=%s)" % [dmg_dealt, str(_target_enemy.hp)]): return
 				print("PASS: TWIN_SHOT fired 2 parallel paintball lines & dealt %.0f damage (enemy HP %.0f -> %.0f)" % [dmg_dealt, _enemy_hp_before, _target_enemy.hp])
 				_setup_phase(11)
 
 		11:
-			# Track Obstacle Jump airborne parabola over Center Monument!
+			# Track Obstacle Jump airborne parabola over Center Monument (duration 0.65s at 20% calmer pace)!
 			_dash_peak_speed = maxf(_dash_peak_speed, p.global_position.y)
-			if _phase_t > 0.60:
+			if _phase_t > 0.75:
 				if not _check(_dash_peak_speed >= 2.2, "OBSTACLE_JUMP did not reach airborne peak over cover! peak_y=%.2fm" % _dash_peak_speed): return
 				if not _check(not p.is_jumping() and is_equal_approx(p.global_position.y, 0.0), "Player did not land cleanly on arena floor! y=%.2f" % p.global_position.y): return
 				if not _check(p.global_position.x > 1.4, "OBSTACLE_JUMP failed to cross Center Monument to east side! x=%.2f" % p.global_position.x): return
@@ -615,4 +627,5 @@ func _run_turbo_killboard_and_ctf_tests() -> void:
 	_match._evaluate_ctf_rules()
 	if not _check(GameState.phase == GameState.MatchPhase.VICTORY and GameState.winner_team == GameState.Team.RED, "Match Victory state failed!"): return
 	print("PASS: Match Victory trigger verified! ALL_TESTS_PASSED")
+	_cleanup_audio_before_quit()
 	get_tree().quit(0)

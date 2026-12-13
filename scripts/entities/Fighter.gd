@@ -6,25 +6,25 @@ extends CharacterBody3D
 ## gun recoil, paper-fold dash), render-rate physics interpolation, responsive wall sliding,
 ## dynamic wet enemy paint stains, and crisp overhead/HUD health feedback.
 
-const BASE_MOVE_SPEED: float = 7.14
+const BASE_MOVE_SPEED: float = 5.71
 const FLAG_CARRY_SPEED_MULT: float = 0.87
-const DASH_SPEED: float = 16.83
-const DASH_DURATION: float = 0.26
-const DASH_COOLDOWN: float = 2.35
-const FIRE_COOLDOWN: float = 0.27
+const DASH_SPEED: float = 13.46
+const DASH_DURATION: float = 0.32
+const DASH_COOLDOWN: float = 2.94
+const FIRE_COOLDOWN: float = 0.34
 const MAX_HP: float = 100.0
 const RESPAWN_TIME: float = 3.5
 const SPAWN_SHIELD_TIME: float = 1.2
 
-const ACCEL_RATE: float = 14.9
-const TURN_RATE: float = 18.7
-const DECEL_RATE: float = 12.8
+const ACCEL_RATE: float = 11.9
+const TURN_RATE: float = 15.0
+const DECEL_RATE: float = 10.2
 
 # Superpower tuning constants
-const OBSTACLE_JUMP_DURATION: float = 0.52
+const OBSTACLE_JUMP_DURATION: float = 0.65
 const OBSTACLE_JUMP_PEAK_Y: float = 2.65
-const OBSTACLE_JUMP_SPEED: float = 11.4
-const OBSTACLE_JUMP_COOLDOWN: float = 0.85
+const OBSTACLE_JUMP_SPEED: float = 9.12
+const OBSTACLE_JUMP_COOLDOWN: float = 1.06
 const TWIN_SHOT_OFFSET: float = 0.26
 const TWIN_SHOT_DAMAGE: float = 18.0
 const TURBO_SPEED_MULT: float = 1.30
@@ -1007,7 +1007,7 @@ func _physics_process(delta: float) -> void:
 		global_position.z = clampf(global_position.z, -GameState.ARENA_HALF_D, GameState.ARENA_HALF_D)
 
 		if hit_interior_cover:
-			_jump_auto_cd = 0.72
+			_jump_auto_cd = 0.90
 			_start_obstacle_jump(cover_push_dir)
 
 	# Golden paper-confetti speed trail while TURBO superpower is active!
@@ -1077,7 +1077,7 @@ func _animate_papercraft_rig(dt: float) -> void:
 	_move_blend = lerpf(_move_blend, minf(spd_ratio, 1.0), 1.0 - exp(-12.0 * dt))
 	_dash_blend = lerpf(_dash_blend, 1.0 if (_dash_time > 0.0 or _jump_time > 0.0) else 0.0, 1.0 - exp(-18.0 * dt))
 
-	var phase_speed := lerpf(2.1, 11.5, _move_blend) * lerpf(1.0, 1.70, _dash_blend)
+	var phase_speed := lerpf(2.1, 9.2, _move_blend) * lerpf(1.0, 1.70, _dash_blend)
 	if has_powerup(PowerupPickup.Type.TURBO):
 		phase_speed *= 1.22
 	_walk_phase += dt * phase_speed

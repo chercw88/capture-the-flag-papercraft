@@ -1,0 +1,1 @@
+# Ignore web_threejs from Godot resource importer so no .import files are created in public/ or dist/
