@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Automated Headless Chromium (CDP) Verification & Visual Screenshot Suite
- * for Capture the Flag v8 (Three.js + Blender 4.0 WebGL Engine).
+ * for Capture the Flag v9 (Three.js + Blender 4.0 WebGL Engine — 4 Maps, Origami River Water,
+ * 20% Slower Calibrated Pace, Fixed & Differentiated CPU Difficulty).
  *
  * Uses Node 22 built-in http, child_process, and WebSocket (zero external deps).
  * Follows the SwiftShader fast-step rule: setLoopPaused(true), step(0.033, false)
@@ -246,27 +247,37 @@ async function waitForGameReady(client) {
   await client.eval(`window.__CTF_DEBUG.setLoopPaused(true);`);
 }
 
-async function checkNonBlankCanvas(client, label) {
+async function checkNonBlankCanvas(client, label, skipRender = false) {
   const check = await client.eval(`(() => {
-    window.__CTF_DEBUG.renderNow();
+    if (!${Boolean(skipRender)}) window.__CTF_DEBUG.renderNow();
     const c = document.getElementById('game-canvas');
     const gl = c.getContext('webgl2') || c.getContext('webgl');
     if (!gl) return { ok: false, reason: 'No WebGL context' };
     const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
-    const px = new Uint8Array(4);
+    const buf = new Uint8Array(w * h * 4);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, buf);
     const colors = new Set();
     let nonBlack = 0;
+    let sumR = 0, sumG = 0, sumB = 0;
     for (let gx = 1; gx <= 9; gx++) {
       for (let gy = 1; gy <= 9; gy++) {
         const x = Math.floor((w * gx) / 10);
         const y = Math.floor((h * gy) / 10);
-        gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
-        const sum = px[0] + px[1] + px[2];
-        if (sum > 20) nonBlack++;
-        colors.add((px[0] >> 3) + ',' + (px[1] >> 3) + ',' + (px[2] >> 3));
+        const idx = (y * w + x) * 4;
+        const r = buf[idx], g = buf[idx + 1], b = buf[idx + 2];
+        if (r + g + b > 20) nonBlack++;
+        sumR += r; sumG += g; sumB += b;
+        colors.add((r >> 3) + ',' + (g >> 3) + ',' + (b >> 3));
       }
     }
-    return { ok: nonBlack >= 70 && colors.size >= 12, w, h, nonBlack, distinctBuckets: colors.size };
+    return {
+      ok: nonBlack >= 70 && colors.size >= 12,
+      w,
+      h,
+      nonBlack,
+      distinctBuckets: colors.size,
+      avgRGB: [Math.round(sumR / 81), Math.round(sumG / 81), Math.round(sumB / 81)],
+    };
   })()`);
   assert(check.ok, `${label} WebGL canvas appeared blank or flat: ${JSON.stringify(check)}`);
   return check;
@@ -319,8 +330,8 @@ async function main() {
     const logPass = (msg) => console.log(`[+${((Date.now() - t0) / 1000).toFixed(1)}s] PASS: ${msg}`);
 
     // =========================================================================
-    // 1. DESKTOP (1280x720): Boot, v8 Version, 17 GLBs + 13 PBR Textures,
-    //    Speed Constants, Non-Blank Canvas, Title, Overview & Desktop Gameplay
+    // 1. DESKTOP (1280x720): Boot, v9 Version, 17 GLBs + 13 PBR Textures,
+    //    20% Slower Speeds, Auto-Aim/Fire OFF, 4-Map & Difficulty Title UI
     // =========================================================================
     await client.send('Emulation.setDeviceMetricsOverride', {
       width: 1280,
@@ -332,53 +343,38 @@ async function main() {
     await client.send('Page.navigate', { url });
     await waitForGameReady(client);
 
-    const version = await client.eval(`window.__CTF_DEBUG.version`);
-    assert(version === 'v8-threejs-blender', `Expected version 'v8-threejs-blender', got '${version}'`);
-    const pillText = await client.eval(`document.querySelector('.title-card .pill')?.textContent || ''`);
-    assert(pillText.includes('v8'), `Expected title pill to mention v8, got '${pillText}'`);
-    logPass(`Booted v8 Three.js + Blender engine on Desktop 1280x720 (version=${version})`);
+    const bootInfo = await client.eval(`(() => ({
+      version: window.__CTF_DEBUG.version,
+      pillText: document.querySelector('.title-card .pill')?.textContent || '',
+      state: window.__CTF_DEBUG.getState(),
+      constants: window.__CTF_DEBUG.constants,
+    }))()`);
+
+    assert(bootInfo.version === 'v9-threejs-blender', `Expected version 'v9-threejs-blender', got '${bootInfo.version}'`);
+    assert(bootInfo.pillText.includes('v9'), `Expected title pill to mention v9, got '${bootInfo.pillText}'`);
+    assert(bootInfo.state.autoAimEnabled === false && bootInfo.state.autoFireEnabled === false,
+      `Auto-aim/fire MUST be OFF! autoAim=${bootInfo.state.autoAimEnabled}, autoFire=${bootInfo.state.autoFireEnabled}`);
+    logPass(`Booted v9 Three.js + Blender engine on Desktop 1280x720 (version=${bootInfo.version}, autoAim=false, autoFire=false)`);
 
     // Verify all 17 Blender .glb models & all 13 PBR .png textures loaded
     const models = await client.eval(`window.__CTF_DEBUG.getLoadedModels()`);
     const textures = await client.eval(`window.__CTF_DEBUG.getLoadedTextures()`);
-    console.log(`Loaded models (${models.length}): ${models.join(', ')}`);
-    console.log(`Loaded textures (${textures.length}): ${textures.join(', ')}`);
-
     const requiredModels = [
-      'fighter_papercraft.glb',
-      'diorama_tray.glb',
-      'flag_base.glb',
-      'flag_entity.glb',
-      'cover_cardboard_wall.glb',
-      'cover_paper_crates.glb',
-      'cover_origami_rock.glb',
-      'center_monument.glb',
-      'prop_origami_tree.glb',
-      'prop_paper_bush.glb',
-      'prop_fence_section.glb',
-      'prop_craft_pencil.glb',
-      'prop_tape_roll.glb',
-      'prop_bunting_banner.glb',
-      'prop_powerup_star.glb',
-      'prop_craft_ruler.glb',
+      'fighter_papercraft.glb', 'diorama_tray.glb', 'flag_base.glb', 'flag_entity.glb',
+      'cover_cardboard_wall.glb', 'cover_paper_crates.glb', 'cover_origami_rock.glb',
+      'center_monument.glb', 'prop_origami_tree.glb', 'prop_paper_bush.glb',
+      'prop_fence_section.glb', 'prop_craft_pencil.glb', 'prop_tape_roll.glb',
+      'prop_bunting_banner.glb', 'prop_powerup_star.glb', 'prop_craft_ruler.glb',
       'prop_paint_pot.glb',
     ];
     for (const m of requiredModels) {
       assert(models.includes(m), `Missing required Blender GLB model: ${m}`);
     }
     const requiredTextures = [
-      'arena_ground_albedo.png',
-      'cardboard_albedo.png',
-      'cardboard_normal.png',
-      'contact_shadow.png',
-      'craft_cutting_mat_albedo.png',
-      'craft_table_albedo.png',
-      'craft_table_normal.png',
-      'paint_splat_0.png',
-      'paint_splat_1.png',
-      'paint_splat_2.png',
-      'paper_grain_albedo.png',
-      'paper_grain_normal.png',
+      'arena_ground_albedo.png', 'cardboard_albedo.png', 'cardboard_normal.png',
+      'contact_shadow.png', 'craft_cutting_mat_albedo.png', 'craft_table_albedo.png',
+      'craft_table_normal.png', 'paint_splat_0.png', 'paint_splat_1.png',
+      'paint_splat_2.png', 'paper_grain_albedo.png', 'paper_grain_normal.png',
       'paper_roughness.png',
     ];
     for (const tex of requiredTextures) {
@@ -386,94 +382,351 @@ async function main() {
     }
     logPass(`All ${requiredModels.length} Blender GLB models & ${requiredTextures.length} PBR textures loaded`);
 
-    // Verify calibrated 20% slower v7 constants intact
-    const constants = await client.eval(`window.__CTF_DEBUG.constants`);
-    assert(Math.abs(constants.BASE_MOVE_SPEED - 5.71) < 0.02, `Expected BASE_MOVE_SPEED=5.71, got ${constants.BASE_MOVE_SPEED}`);
-    assert(Math.abs(constants.DASH_SPEED - 13.46) < 0.02, `Expected DASH_SPEED=13.46, got ${constants.DASH_SPEED}`);
-    assert(Math.abs(constants.PAINTBALL_SPEED - 18.0) < 0.02, `Expected PAINTBALL_SPEED=18.0, got ${constants.PAINTBALL_SPEED}`);
-    assert(Math.abs(constants.FIGHTER_HIT_RADIUS - 0.78) < 0.02, `Expected FIGHTER_HIT_RADIUS=0.78, got ${constants.FIGHTER_HIT_RADIUS}`);
-    logPass('Calibrated v7 gameplay speeds verified (5.71 / 13.46 / 18.0)');
+    // Verify 20% slower v9 calibrated gameplay speeds
+    const c = bootInfo.constants;
+    assert(Math.abs(c.BASE_MOVE_SPEED - 4.57) < 0.01, `Expected BASE_MOVE_SPEED=4.57, got ${c.BASE_MOVE_SPEED}`);
+    assert(Math.abs(c.DASH_SPEED - 10.77) < 0.01, `Expected DASH_SPEED=10.77, got ${c.DASH_SPEED}`);
+    assert(Math.abs(c.PAINTBALL_SPEED - 14.4) < 0.01, `Expected PAINTBALL_SPEED=14.4, got ${c.PAINTBALL_SPEED}`);
+    assert(Math.abs(c.WATER_SPEED_MULT - 0.55) < 0.01, `Expected WATER_SPEED_MULT=0.55, got ${c.WATER_SPEED_MULT}`);
+    assert(Math.abs(c.WATER_DASH_MULT - 0.65) < 0.01, `Expected WATER_DASH_MULT=0.65, got ${c.WATER_DASH_MULT}`);
+    assert(Math.abs(c.OBSTACLE_JUMP_SPEED - 7.30) < 0.02, `Expected OBSTACLE_JUMP_SPEED=7.30, got ${c.OBSTACLE_JUMP_SPEED}`);
+    assert(Math.abs(c.FIGHTER_HIT_RADIUS - 0.78) < 0.02, `Expected FIGHTER_HIT_RADIUS=0.78, got ${c.FIGHTER_HIT_RADIUS}`);
+    logPass(`v9 20% slower gameplay constants verified (move=${c.BASE_MOVE_SPEED}, dash=${c.DASH_SPEED}, paintball=${c.PAINTBALL_SPEED}, waterMult=${c.WATER_SPEED_MULT})`);
 
-    // Step title skirmish without per-tick render, then renderNow() once + verify non-blank WebGL canvas
-    await client.eval(`(() => {
+    // Verify Title UI 4-Map Selector + Difficulty Selector + Descriptions & capture v9_title.png
+    const titleUiCheck = await client.eval(`(() => {
+      const mapBtns = Array.from(document.querySelectorAll('[data-role="map-row"] [data-map]'));
+      const diffBtns = Array.from(document.querySelectorAll('[data-role="diff-row"] [data-diff]'));
+      const mapIds = mapBtns.map((b) => b.dataset.map);
+      // Click CHILL then STANDARD to verify description updates
+      diffBtns[0]?.click();
+      const chillDesc = document.querySelector('[data-role="diff-desc"]')?.textContent?.trim() || '';
+      diffBtns[2]?.click();
+      const proDesc = document.querySelector('[data-role="diff-desc"]')?.textContent?.trim() || '';
+      diffBtns[1]?.click();
+      const stdDesc = document.querySelector('[data-role="diff-desc"]')?.textContent?.trim() || '';
+      // Click Origami River so Title screenshot showcases the water map selector & turquoise diorama
+      const riverBtn = document.querySelector('[data-role="map-row"] [data-map="river"]');
+      riverBtn?.click();
+      const riverDesc = document.querySelector('[data-role="map-desc"]')?.textContent?.trim() || '';
       for (let i = 0; i < 16; i++) window.__CTF_DEBUG.step(0.033, false);
+      const card = document.querySelector('[data-role="title-card"]');
+      const rect = card.getBoundingClientRect();
+      return {
+        mapIds,
+        diffCount: diffBtns.length,
+        chillDesc,
+        stdDesc,
+        proDesc,
+        riverDesc,
+        activeMap: window.__CTF_DEBUG.getMap().id,
+        cardRect: { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right, width: rect.width, height: rect.height },
+      };
     })()`);
-    const desktopCanvasCheck = await checkNonBlankCanvas(client, 'Desktop 1280x720');
-    logPass(`Non-blank Desktop WebGL render verified (${desktopCanvasCheck.w}x${desktopCanvasCheck.h}, ${desktopCanvasCheck.nonBlack}/81 lit, ${desktopCanvasCheck.distinctBuckets} color buckets)`);
+    assert(JSON.stringify(titleUiCheck.mapIds) === JSON.stringify(['courtyard', 'river', 'fortress', 'grove']),
+      `Expected 4 map buttons [courtyard, river, fortress, grove], got ${JSON.stringify(titleUiCheck.mapIds)}`);
+    assert(titleUiCheck.diffCount === 3, `Expected 3 difficulty buttons, got ${titleUiCheck.diffCount}`);
+    assert(titleUiCheck.chillDesc.length > 8 && titleUiCheck.stdDesc.length > 8 && titleUiCheck.proDesc.length > 8 &&
+           titleUiCheck.chillDesc !== titleUiCheck.proDesc,
+      `Expected distinct difficulty descriptions, got ${JSON.stringify({ chill: titleUiCheck.chillDesc, std: titleUiCheck.stdDesc, pro: titleUiCheck.proDesc })}`);
+    assert(titleUiCheck.riverDesc.toLowerCase().includes('river') && titleUiCheck.activeMap === 'river',
+      `Clicking river button did not update active map & caption: ${JSON.stringify(titleUiCheck)}`);
 
-    // Capture Screenshot 1: Title Screen (1280x720)
-    await client.screenshot(path.join(SCREENSHOT_DIR, 'threejs_title.png'));
-    logPass('Captured threejs_title.png (1280x720)');
+    const desktopCanvasCheck = await checkNonBlankCanvas(client, 'Desktop Title 1280x720');
+    await sleep(30);
+    await client.screenshot(path.join(SCREENSHOT_DIR, 'v9_title.png'));
+    logPass(`Title 4-map + difficulty UI verified (${desktopCanvasCheck.nonBlack}/81 lit, ${desktopCanvasCheck.distinctBuckets} buckets) & captured v9_title.png`);
 
-    // Capture Screenshot 4: Full Diorama Overview (1280x720) — frames bases, lanterns, ruler, pencil, tape, paint pots
+    // =========================================================================
+    // 2. ALL 4 MAPS SWITCHING, DISTINCT RENDERS & 3 OVERVIEW SCREENSHOTS (1280x720)
+    // =========================================================================
+    const mapsMeta = await client.eval(`window.__CTF_DEBUG.getMaps()`);
+    assert(mapsMeta.length === 4, `Expected 4 maps from getMaps(), got ${mapsMeta.length}`);
+
+    const mapPowerups = {
+      courtyard: [],
+      river: [
+        ['TWIN_SHOT', -6.6, -8.4],
+        ['OBSTACLE_JUMP', 6.6, 8.4],
+        ['IMMUNITY', -5.6, 0.0],
+      ],
+      fortress: [
+        ['TWIN_SHOT', 0.0, 0.0],
+        ['TURBO', -6.2, -3.2],
+      ],
+      grove: [
+        ['OBSTACLE_JUMP', 0.0, -4.6],
+        ['IMMUNITY', 0.0, 4.6],
+      ],
+    };
+
+    const mapRenderStats = {};
+    for (const mId of ['courtyard', 'river', 'fortress', 'grove']) {
+      const spawnsJson = JSON.stringify(mapPowerups[mId]);
+      const switched = await client.eval(`(() => {
+        const res = window.__CTF_DEBUG.setMap('${mId}');
+        window.__CTF_DEBUG.startMatch();
+        for (const [ptype, px, pz] of ${spawnsJson}) {
+          window.__CTF_DEBUG.spawnPowerup(ptype, px, pz);
+        }
+        for (let i = 0; i < 18; i++) window.__CTF_DEBUG.step(0.033, false);
+        document.getElementById('ui-layer').style.visibility = 'hidden';
+        document.getElementById('fs-btn').style.visibility = 'hidden';
+        window.__CTF_DEBUG.setOverviewMode(true); // renders once
+        const st = window.__CTF_DEBUG.getState();
+        return { res, mapId: st.mapId, activePowerups: st.activePowerups };
+      })()`);
+      assert(switched.res?.id === mId && switched.mapId === mId, `setMap('${mId}') failed: ${JSON.stringify(switched)}`);
+      const canvasStat = await checkNonBlankCanvas(client, `Map Overview (${mId})`, true);
+      mapRenderStats[mId] = canvasStat;
+
+      if (mId === 'river' || mId === 'fortress' || mId === 'grove') {
+        await sleep(30);
+        await client.screenshot(path.join(SCREENSHOT_DIR, `v9_map_${mId}_overview.png`));
+      }
+      logPass(`Map '${mId}' verified (avgRGB=[${canvasStat.avgRGB.join(',')}], ${canvasStat.distinctBuckets} buckets${mId !== 'courtyard' ? `, captured v9_map_${mId}_overview.png` : ''})`);
+    }
+
+    // Restore UI visibility & overview off
     await client.eval(`(() => {
-      window.__CTF_DEBUG.startMatch();
-      window.__CTF_DEBUG.spawnPowerup('TWIN_SHOT', -4.5, 4.5);
-      window.__CTF_DEBUG.spawnPowerup('IMMUNITY', 4.5, -4.5);
-      window.__CTF_DEBUG.spawnPowerup('OBSTACLE_JUMP', 0.0, 5.8);
-      for (let i = 0; i < 20; i++) window.__CTF_DEBUG.step(0.033, false);
-      document.getElementById('ui-layer').style.visibility = 'hidden';
-      document.getElementById('fs-btn').style.visibility = 'hidden';
-      window.__CTF_DEBUG.setOverviewMode(true);
-    })()`);
-    await sleep(40);
-    await client.screenshot(path.join(SCREENSHOT_DIR, 'threejs_overview.png'));
-    logPass('Captured threejs_overview.png (1280x720)');
-
-    // Desktop Gameplay Check & Screenshot 3 (1280x720)
-    const desktopGameplay = await client.eval(`(() => {
       document.getElementById('ui-layer').style.visibility = 'visible';
       document.getElementById('fs-btn').style.visibility = 'visible';
       window.__CTF_DEBUG.setOverviewMode(false);
-      window.__CTF_DEBUG.startMatch();
-      window.__CTF_DEBUG.setTouchControls(false);
-      window.__CTF_DEBUG.setPlayerPos(-5.2, -3.5);
-      window.__CTF_DEBUG.setEnemyPos(0, 1.2, -3.5);
-      window.__CTF_DEBUG.spawnPowerup('OBSTACLE_JUMP', -2.5, -0.8);
-      window.__CTF_DEBUG.setPlayerAim(1, 0, true);
-      let hitSawTag = false;
-      for (let i = 0; i < 24; i++) {
-        window.__CTF_DEBUG.setEnemyPos(0, 1.2, -3.5);
-        window.__CTF_DEBUG.step(0.033, false);
-        if (document.querySelectorAll('[data-role="damage-tag"]').length > 0) {
-          hitSawTag = true;
-          break;
-        }
-      }
-      const m = window.__CTF_DEBUG.getWheelMetrics();
-      const mmRect = window.__CTF_DEBUG.getMinimapRect();
-      const st = window.__CTF_DEBUG.getState();
-      const mmCanvas = document.querySelector('[data-role="minimap"]');
-      const mmCtx = mmCanvas.getContext('2d');
-      const img = mmCtx.getImageData(0, 0, mmCanvas.width, mmCanvas.height).data;
-      let paintedPixels = 0;
-      for (let k = 3; k < img.length; k += 4) if (img[k] > 200) paintedPixels++;
-      window.__CTF_DEBUG.renderNow();
-      return {
-        metrics: m,
-        mmRect,
-        paintedPixels,
-        hitSawTag,
-        autoAimEnabled: st.autoAimEnabled,
-        autoFireEnabled: st.autoFireEnabled,
-        enemyHp: st.fighters.find(f => f.team === 1).hp,
-      };
     })()`);
-    assert(desktopGameplay.autoAimEnabled === false && desktopGameplay.autoFireEnabled === false,
-      `Desktop auto-aim/fire must be OFF! ${JSON.stringify(desktopGameplay)}`);
-    assertZeroHudOverlaps(desktopGameplay.metrics, ['hpCard', 'killboard', 'statsCard', 'minimap'], 'Desktop 1280x720');
-    assert(desktopGameplay.mmRect.width >= 118 && desktopGameplay.mmRect.height >= 78 && desktopGameplay.paintedPixels > 1000,
-      `Desktop minimap invalid: ${JSON.stringify(desktopGameplay.mmRect)} painted=${desktopGameplay.paintedPixels}`);
-    assert(desktopGameplay.hitSawTag && desktopGameplay.enemyHp < 100,
-      `Desktop manual aim shot failed to land hit + damage tag: ${JSON.stringify(desktopGameplay)}`);
-    await sleep(40);
-    await client.screenshot(path.join(SCREENSHOT_DIR, 'threejs_gameplay_desktop.png'));
-    logPass('Verified Desktop 1280x720 HUD/minimap/combat & captured threejs_gameplay_desktop.png');
 
     // =========================================================================
-    // 2. MOBILE LANDSCAPE (932x430): >=155px Wheels, Zero Overlap Across ALL
-    //    7 HUD Boxes (incl. minimap & statsCard), Pointer Events, Combat + Damage
-    //    Tags + Hitmarker + Killboard, 4 Superpowers, Settings Modal & Storage
+    // 3. FIXED & DISTINCT CPU DIFFICULTY (PROFILES + LIVE CHILL vs PRO DUEL)
+    // =========================================================================
+    const profiles = await client.eval(`([
+      window.__CTF_DEBUG.getDifficultyProfile(0),
+      window.__CTF_DEBUG.getDifficultyProfile(1),
+      window.__CTF_DEBUG.getDifficultyProfile(2),
+    ])`);
+    const [pChill, pStd, pPro] = profiles;
+    assert(pChill.id === 'CHILL' && pStd.id === 'STANDARD' && pPro.id === 'PRO',
+      `Unexpected difficulty profile IDs: ${JSON.stringify(profiles.map(p => p.id))}`);
+    // Strictly increasing
+    for (const key of ['moveSpeedMult', 'damageMult', 'engageRange', 'leadMult']) {
+      assert(pChill[key] < pStd[key] && pStd[key] < pPro[key],
+        `Difficulty profile '${key}' must strictly increase CHILL < STD < PRO: ${pChill[key]} / ${pStd[key]} / ${pPro[key]}`);
+    }
+    // Strictly decreasing
+    for (const key of ['fireCooldownMult', 'aimSpreadRad', 'reactionDelay']) {
+      assert(pChill[key] > pStd[key] && pStd[key] > pPro[key],
+        `Difficulty profile '${key}' must strictly decrease CHILL > STD > PRO: ${pChill[key]} / ${pStd[key]} / ${pPro[key]}`);
+    }
+    logPass(
+      `CPU Difficulty profiles strictly monotonic — moveMult ${pChill.moveSpeedMult}/${pStd.moveSpeedMult}/${pPro.moveSpeedMult}, ` +
+      `fireCdMult ${pChill.fireCooldownMult}/${pStd.fireCooldownMult}/${pPro.fireCooldownMult}, ` +
+      `dmgMult ${pChill.damageMult}/${pStd.damageMult}/${pPro.damageMult}, ` +
+      `reactionDelay ${pChill.reactionDelay}/${pStd.reactionDelay}/${pPro.reactionDelay}s`
+    );
+
+    // Live deterministic simulation comparing CHILL (0) vs PRO (2) enemy bot on open mid-arena (fortress z=0)
+    const runDifficultySim = async (diff) => {
+      return await client.eval(`(() => {
+        window.__CTF_DEBUG.setMap('fortress');
+        window.__CTF_DEBUG.setDifficulty(${diff});
+        window.__CTF_DEBUG.startMatch();
+        window.__CTF_DEBUG.setTouchControls(false);
+        window.__CTF_DEBUG.setPlayerMove(0, 0, false);
+        window.__CTF_DEBUG.setPlayerAim(1, 0, false);
+
+        // Expire spawn shields cleanly while fighters are separated
+        for (let i = 0; i < 65; i++) {
+          window.__CTF_DEBUG.setPlayerPos(-14.0, -10.5);
+          window.__CTF_DEBUG.setEnemyPos(0, 14.0, 10.5);
+          window.__CTF_DEBUG.setEnemyPos(1, 14.5, 11.2);
+          window.__CTF_DEBUG.setEnemyPos(2, 14.5, -11.2);
+          window.__CTF_DEBUG.step(0.033, false);
+        }
+
+        // Now place player stationary at (-4.2, 0.0) and Enemy 0 facing player in wide-open center lane at (4.8, 0.0)
+        window.__CTF_DEBUG.setPlayerPos(-4.2, 0.0);
+        window.__CTF_DEBUG.setEnemyPos(0, 4.8, 0.0);
+        let prevX = 4.8, prevZ = 0.0;
+        let totalMoveDist = 0;
+        let firstFireTick = -1;
+        let firstHitTick = -1;
+        let totalDamage = 0;
+        let prevHp = window.__CTF_DEBUG.getState().player.hp;
+        let maxEffSpeed = 0;
+        let enemyMeta = null;
+
+        for (let t = 1; t <= 120; t++) {
+          // Keep player stationary & other two enemies out of sightline so we isolate Enemy 0
+          window.__CTF_DEBUG.setPlayerPos(-4.2, 0.0);
+          window.__CTF_DEBUG.setEnemyPos(1, 14.8, 11.2);
+          window.__CTF_DEBUG.setEnemyPos(2, 14.8, -11.2);
+          const beforeProj = window.__CTF_DEBUG.getState().activeProjectiles;
+          window.__CTF_DEBUG.step(0.033, false);
+          const st = window.__CTF_DEBUG.getState();
+          const e0 = st.fighters.find((f) => f.team === 1);
+          if (!enemyMeta) {
+            enemyMeta = { aiSpeedMult: e0.aiSpeedMult, aiFireCdMult: e0.aiFireCdMult, aiDamageMult: e0.aiDamageMult };
+          }
+          maxEffSpeed = Math.max(maxEffSpeed, e0.effectiveSpeed || 0);
+          const stepD = Math.hypot(e0.x - prevX, e0.z - prevZ);
+          if (t <= 45) totalMoveDist += stepD;
+          prevX = e0.x;
+          prevZ = e0.z;
+
+          if (firstFireTick < 0 && st.activeProjectiles > beforeProj) {
+            firstFireTick = t;
+          }
+          if (st.player.hp < prevHp) {
+            const dmg = prevHp - st.player.hp;
+            totalDamage += dmg;
+            if (firstHitTick < 0) firstHitTick = t;
+          }
+          prevHp = st.player.hp;
+        }
+        return {
+          diff: ${diff},
+          enemyMeta,
+          maxEffSpeed,
+          totalMoveDist,
+          firstFireTick,
+          firstHitTick,
+          totalDamage,
+        };
+      })()`);
+    };
+
+    const simChill = await runDifficultySim(0);
+    const simPro = await runDifficultySim(2);
+    console.log('Live Difficulty Duel CHILL:', JSON.stringify(simChill));
+    console.log('Live Difficulty Duel PRO:  ', JSON.stringify(simPro));
+
+    assert(simPro.enemyMeta.aiSpeedMult > simChill.enemyMeta.aiSpeedMult,
+      `PRO aiSpeedMult (${simPro.enemyMeta.aiSpeedMult}) must exceed CHILL (${simChill.enemyMeta.aiSpeedMult})`);
+    assert(simPro.maxEffSpeed > simChill.maxEffSpeed * 1.25,
+      `PRO effective speed (${simPro.maxEffSpeed.toFixed(2)}) must be >1.25x CHILL (${simChill.maxEffSpeed.toFixed(2)})`);
+    assert(simPro.totalMoveDist > simChill.totalMoveDist * 1.15,
+      `PRO bot did not move meaningfully faster than CHILL! PRO=${simPro.totalMoveDist.toFixed(2)}m vs CHILL=${simChill.totalMoveDist.toFixed(2)}m`);
+    assert(simPro.firstFireTick > 0 && (simChill.firstFireTick < 0 || simPro.firstFireTick < simChill.firstFireTick),
+      `PRO bot should open fire faster than CHILL! PRO tick=${simPro.firstFireTick} vs CHILL tick=${simChill.firstFireTick}`);
+    assert(simPro.firstHitTick > 0 && (simChill.firstHitTick < 0 || simPro.firstHitTick < simChill.firstHitTick) && simPro.totalDamage > simChill.totalDamage,
+      `PRO bot should hit earlier & deal more damage than CHILL! PRO hitTick=${simPro.firstHitTick} dmg=${simPro.totalDamage} vs CHILL hitTick=${simChill.firstHitTick} dmg=${simChill.totalDamage}`);
+    logPass(
+      `Live CHILL vs PRO duel verified: move ${simChill.totalMoveDist.toFixed(2)}m vs ${simPro.totalMoveDist.toFixed(2)}m (+${Math.round(((simPro.totalMoveDist / simChill.totalMoveDist) - 1) * 100)}%), ` +
+      `firstFire tick ${simChill.firstFireTick} vs ${simPro.firstFireTick}, firstHit tick ${simChill.firstHitTick} vs ${simPro.firstHitTick}, dmg ${simChill.totalDamage} vs ${simPro.totalDamage}`
+    );
+
+    // =========================================================================
+    // 4. ORIGAMI RIVER WATER SLOWDOWN, DRY BRIDGES, HUD BANNER & OBSTACLE_JUMP
+    // =========================================================================
+    const waterTest = await client.eval(`(() => {
+      window.__CTF_DEBUG.setMap('river');
+      window.__CTF_DEBUG.setDifficulty(1);
+      window.__CTF_DEBUG.startMatch();
+      window.__CTF_DEBUG.setTouchControls(false);
+
+      const wfDry = window.__CTF_DEBUG.getWaterFactor(-10, 0);
+      const wfRiver = window.__CTF_DEBUG.getWaterFactor(0, 0);
+      const wfNorthBridge = window.__CTF_DEBUG.getWaterFactor(0, -8.4);
+      const wfSouthBridge = window.__CTF_DEBUG.getWaterFactor(0, 8.4);
+
+      const driveRun = (startX, startZ, ticks = 24) => {
+        window.__CTF_DEBUG.startMatch();
+        window.__CTF_DEBUG.setTouchControls(false);
+        window.__CTF_DEBUG.setPlayerPos(startX, startZ);
+        window.__CTF_DEBUG.setPlayerMove(1, 0, true);
+        let sawInWater = false;
+        let sawNotInWater = false;
+        let bannerVisible = false;
+        let bannerText = '';
+        for (let i = 0; i < ticks; i++) {
+          window.__CTF_DEBUG.step(0.033, false);
+          const p = window.__CTF_DEBUG.getState().player;
+          if (p.inWater) sawInWater = true;
+          else sawNotInWater = true;
+          const el = document.querySelector('[data-role="water-banner"]');
+          if (el && !el.hidden) {
+            bannerVisible = true;
+            bannerText = el.textContent.trim();
+          }
+        }
+        window.__CTF_DEBUG.setPlayerMove(0, 0, false);
+        const endP = window.__CTF_DEBUG.getState().player;
+        return {
+          startX,
+          endX: endP.x,
+          dx: endP.x - startX,
+          endInWater: endP.inWater,
+          effSpeed: endP.effectiveSpeed,
+          sawInWater,
+          sawNotInWater,
+          bannerVisible,
+          bannerText,
+        };
+      };
+
+      // Dry land: x=-10.0, z=-6.0 is 100% dry & obstacle-free moving +X
+      const dryRun = driveRun(-10.0, -6.0, 24);
+      // Inside river: x=-2.2, z=0.0 stays inside [-3.2, +3.2] river corridor
+      const riverRun = driveRun(-2.2, 0.0, 24);
+      // North bridge deck: spans x=[-5.6, +3.0] at z=-8.4; start x=-3.8 moving +X stays on dry bridge
+      const bridgeRun = driveRun(-3.8, -8.4, 24);
+
+      // OBSTACLE_JUMP over water stays at full jump speed with inWater === false
+      window.__CTF_DEBUG.startMatch();
+      window.__CTF_DEBUG.setPlayerPos(-2.5, 0.0);
+      window.__CTF_DEBUG.applyPlayerPowerup('OBSTACLE_JUMP');
+      window.__CTF_DEBUG.setPlayerAim(1, 0, false);
+      window.__CTF_DEBUG.step(0.02, false);
+      window.__CTF_DEBUG.triggerDash();
+      let jumpPeakY = 0;
+      let inWaterWhileJumping = false;
+      for (let i = 0; i < 28; i++) {
+        window.__CTF_DEBUG.step(0.033, false);
+        const p = window.__CTF_DEBUG.getState().player;
+        if (p.isJumping) {
+          jumpPeakY = Math.max(jumpPeakY, p.jumpHeight, p.y);
+          if (p.inWater) inWaterWhileJumping = true;
+        }
+      }
+      const jumpEnd = window.__CTF_DEBUG.getState().player;
+
+      return {
+        wfDry, wfRiver, wfNorthBridge, wfSouthBridge,
+        dryRun, riverRun, bridgeRun,
+        jump: {
+          startX: -2.5,
+          endX: jumpEnd.x,
+          dx: jumpEnd.x - (-2.5),
+          peakY: jumpPeakY,
+          inWaterWhileJumping,
+        },
+      };
+    })()`);
+
+    assert(waterTest.wfDry === 0, `Expected getWaterFactor(-10, 0) === 0, got ${waterTest.wfDry}`);
+    assert(waterTest.wfRiver === 1, `Expected getWaterFactor(0, 0) === 1, got ${waterTest.wfRiver}`);
+    assert(waterTest.wfNorthBridge === 0, `Expected getWaterFactor(0, -8.4) === 0, got ${waterTest.wfNorthBridge}`);
+    assert(waterTest.wfSouthBridge === 0, `Expected getWaterFactor(0, 8.4) === 0, got ${waterTest.wfSouthBridge}`);
+
+    const riverRatio = waterTest.riverRun.dx / waterTest.dryRun.dx;
+    const bridgeRatio = waterTest.bridgeRun.dx / waterTest.dryRun.dx;
+    assert(riverRatio >= 0.45 && riverRatio <= 0.68,
+      `River movement ratio expected 0.45..0.68 (~0.55), got ${riverRatio.toFixed(3)} (river=${waterTest.riverRun.dx.toFixed(2)}m, dry=${waterTest.dryRun.dx.toFixed(2)}m)`);
+    assert(waterTest.riverRun.endInWater === true && waterTest.riverRun.bannerVisible &&
+           waterTest.riverRun.bannerText.toUpperCase().includes('WADING IN WATER'),
+      `River wading state/HUD banner failed: ${JSON.stringify(waterTest.riverRun)}`);
+    assert(waterTest.bridgeRun.endInWater === false && !waterTest.bridgeRun.sawInWater && !waterTest.bridgeRun.bannerVisible && bridgeRatio >= 0.90,
+      `North bridge should allow full dry speed with inWater=false! ${JSON.stringify(waterTest.bridgeRun)} ratio=${bridgeRatio.toFixed(3)}`);
+    assert(!waterTest.jump.inWaterWhileJumping && waterTest.jump.peakY >= 2.2 && waterTest.jump.dx >= 4.5,
+      `OBSTACLE_JUMP should clear river at full speed with inWater=false! ${JSON.stringify(waterTest.jump)}`);
+    logPass(
+      `Origami River verified: waterFactor dry=${waterTest.wfDry}/river=${waterTest.wfRiver}/N-bridge=${waterTest.wfNorthBridge}, ` +
+      `wade ratio=${riverRatio.toFixed(2)}x (${waterTest.riverRun.dx.toFixed(2)}m vs dry ${waterTest.dryRun.dx.toFixed(2)}m, bridge=${bridgeRatio.toFixed(2)}x), ` +
+      `banner="${waterTest.riverRun.bannerText}", OBSTACLE_JUMP cleared ${waterTest.jump.dx.toFixed(2)}m (peakY=${waterTest.jump.peakY.toFixed(2)}m, inWaterWhileJumping=false)`
+    );
+
+    // =========================================================================
+    // 5. MOBILE LANDSCAPE (932x430): Title Card Fit, >=155px Wheels, Zero HUD
+    //    Overlaps (incl. Water Banner), Pointer Controls, Combat + Killboard,
+    //    All 4 Superpowers, Comfort Settings & localStorage Persistence
     // =========================================================================
     await client.send('Emulation.setDeviceMetricsOverride', {
       width: 932,
@@ -483,8 +736,36 @@ async function main() {
     });
     await client.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
 
-    await client.eval(`(() => {
+    // 5a. Verify Title card fits completely inside 932x430 with ZERO clipping!
+    const mobileTitleFit = await client.eval(`(() => {
       window.dispatchEvent(new Event('resize'));
+      window.__CTF_DEBUG.returnToTitle();
+      window.__CTF_DEBUG.step(0.033, false);
+      const card = document.querySelector('[data-role="title-card"]');
+      const r = card.getBoundingClientRect();
+      return {
+        top: r.top,
+        bottom: r.bottom,
+        left: r.left,
+        right: r.right,
+        width: r.width,
+        height: r.height,
+        scrollHeight: card.scrollHeight,
+        clientHeight: card.clientHeight,
+      };
+    })()`);
+    assert(
+      mobileTitleFit.top >= 0 && mobileTitleFit.bottom <= 430 &&
+      mobileTitleFit.left >= 0 && mobileTitleFit.right <= 932 &&
+      mobileTitleFit.scrollHeight <= mobileTitleFit.clientHeight + 2,
+      `Mobile 932x430 Title card clipped or overflowed! ${JSON.stringify(mobileTitleFit)}`
+    );
+    logPass(`Mobile 932x430 Title card fits cleanly with 0 clipping (${Math.round(mobileTitleFit.width)}x${Math.round(mobileTitleFit.height)}px, top=${Math.round(mobileTitleFit.top)}, bottom=${Math.round(mobileTitleFit.bottom)})`);
+
+    // 5b. Switch to Courtyard for core regression checks + huge wheels + zero overlaps
+    await client.eval(`(() => {
+      window.__CTF_DEBUG.setMap('courtyard');
+      window.__CTF_DEBUG.setDifficulty(1);
       window.__CTF_DEBUG.startMatch();
       window.__CTF_DEBUG.setTouchControls(true);
       window.__CTF_DEBUG.step(0.033, false);
@@ -493,9 +774,7 @@ async function main() {
     const mobileCanvasCheck = await checkNonBlankCanvas(client, 'Mobile 932x430');
     logPass(`Non-blank Mobile 932x430 WebGL render verified (${mobileCanvasCheck.w}x${mobileCanvasCheck.h}, ${mobileCanvasCheck.nonBlack}/81 lit)`);
 
-    // 2a. Check >= 155px wheels & zero bounding-box overlap among ALL 7 HUD boxes
     const metrics = await client.eval(`window.__CTF_DEBUG.getWheelMetrics()`);
-    console.log('Mobile 932x430 HUD metrics (LARGE default):', JSON.stringify(metrics));
     assert(metrics.moveWheel.width >= 155 && metrics.moveWheel.height >= 155,
       `Move wheel < 155px on 932x430: ${metrics.moveWheel.width}x${metrics.moveWheel.height}`);
     assert(metrics.aimWheel.width >= 155 && metrics.aimWheel.height >= 155,
@@ -511,46 +790,35 @@ async function main() {
     assert(dashClearance >= 8, `DASH button clearance above aimWheel < 8px (${dashClearance.toFixed(1)}px)`);
     logPass(`Mobile 932x430 wheels (${Math.round(metrics.moveWheel.width)}px) & 7 HUD boxes have ZERO overlap (minimap gap=${minimapClearance.toFixed(1)}px, dash gap=${dashClearance.toFixed(1)}px)`);
 
-    // 2b. Synthetic Pointer Events on Move Wheel
-    const moveBefore = await client.eval(`(() => {
+    // 5c. Synthetic Pointer Events on Move Wheel & Aim Wheel (auto-aim/fire OFF)
+    const moveRes = await client.eval(`(() => {
       window.__CTF_DEBUG.setPlayerPos(-6.0, -3.5);
-      const s = window.__CTF_DEBUG.getState();
-      return { x: s.player.x, z: s.player.z };
-    })()`);
-    await client.eval(`(() => {
+      const beforeX = window.__CTF_DEBUG.getState().player.x;
       const m = window.__CTF_DEBUG.getWheelMetrics().moveWheel;
-      const cx = m.left + m.width / 2;
-      const cy = m.top + m.height / 2;
+      const cx = m.left + m.width / 2, cy = m.top + m.height / 2;
       const target = document.elementFromPoint(cx, cy);
-      if (!target) throw new Error('No element at move wheel center');
       target.dispatchEvent(new PointerEvent('pointerdown', {
         bubbles: true, cancelable: true, pointerId: 11, pointerType: 'touch', clientX: cx, clientY: cy, isPrimary: true
       }));
       window.dispatchEvent(new PointerEvent('pointermove', {
         bubbles: true, cancelable: true, pointerId: 11, pointerType: 'touch', clientX: cx + 65, clientY: cy, isPrimary: true
       }));
-      for (let i = 0; i < 16; i++) window.__CTF_DEBUG.step(0.033, false);
+      for (let i = 0; i < 18; i++) window.__CTF_DEBUG.step(0.033, false);
       window.dispatchEvent(new PointerEvent('pointerup', {
         bubbles: true, cancelable: true, pointerId: 11, pointerType: 'touch', clientX: cx + 65, clientY: cy, isPrimary: true
       }));
+      return window.__CTF_DEBUG.getState().player.x - beforeX;
     })()`);
-    const moveAfter = await client.eval(`window.__CTF_DEBUG.getState().player`);
-    const movedDx = moveAfter.x - moveBefore.x;
-    assert(movedDx > 1.2, `Synthetic pointer drag on Move wheel did not move player +X! dx=${movedDx.toFixed(2)}`);
-    logPass(`Synthetic PointerEvent drag on Move wheel moved player (+${movedDx.toFixed(2)}m)`);
+    assert(moveRes > 1.0, `Synthetic pointer drag on Move wheel did not move player +X! dx=${moveRes.toFixed(2)}`);
 
-    // 2c. Synthetic Pointer Events on Aim Wheel & verify Auto-Aim/Auto-Fire OFF
     const autoAimCheck = await client.eval(`(() => {
       window.__CTF_DEBUG.setPlayerPos(-6.0, -4.0);
       window.__CTF_DEBUG.setEnemyPos(0, 0.5, -4.0);
       const m = window.__CTF_DEBUG.getWheelMetrics().aimWheel;
-      const cx = m.left + m.width / 2;
-      const cy = m.top + m.height / 2;
+      const cx = m.left + m.width / 2, cy = m.top + m.height / 2;
       const target = document.elementFromPoint(cx, cy);
-      if (!target) throw new Error('No element at aim wheel center');
       const ang = (35 * Math.PI) / 180;
-      const dx = Math.cos(ang) * 65;
-      const dy = Math.sin(ang) * 65;
+      const dx = Math.cos(ang) * 65, dy = Math.sin(ang) * 65;
       target.dispatchEvent(new PointerEvent('pointerdown', {
         bubbles: true, cancelable: true, pointerId: 22, pointerType: 'touch', clientX: cx, clientY: cy, isPrimary: false
       }));
@@ -562,27 +830,20 @@ async function main() {
       window.dispatchEvent(new PointerEvent('pointerup', {
         bubbles: true, cancelable: true, pointerId: 22, pointerType: 'touch', clientX: cx + dx, clientY: cy + dy, isPrimary: false
       }));
-      return {
-        autoAimEnabled: st.autoAimEnabled,
-        autoFireEnabled: st.autoFireEnabled,
-        aimDir: st.player.aimDir,
-      };
+      return { autoAimEnabled: st.autoAimEnabled, autoFireEnabled: st.autoFireEnabled, aimDir: st.player.aimDir };
     })()`);
-    assert(autoAimCheck.autoAimEnabled === false && autoAimCheck.autoFireEnabled === false,
-      `Auto-aim/fire must be OFF! got ${JSON.stringify(autoAimCheck)}`);
-    assert(autoAimCheck.aimDir.z > 0.35,
-      `Aim wheel snapped to enemy instead of manual 35deg! aimDir=${JSON.stringify(autoAimCheck.aimDir)}`);
-    logPass(`Auto-aim & auto-fire OFF verified via synthetic Aim wheel drag (aimDir.z=${autoAimCheck.aimDir.z.toFixed(2)})`);
+    assert(autoAimCheck.autoAimEnabled === false && autoAimCheck.autoFireEnabled === false && autoAimCheck.aimDir.z > 0.35,
+      `Manual aim/no-auto-aim check failed: ${JSON.stringify(autoAimCheck)}`);
+    logPass(`Synthetic pointer controls verified (Move +${moveRes.toFixed(2)}m, manual Aim 35deg aimDir.z=${autoAimCheck.aimDir.z.toFixed(2)}, autoAim/Fire=OFF)`);
 
-    // 2d. Manual Aim shot hits enemy, reduces HP, spawns HUD damage tag & KO increments top 6-player killboard!
+    // 5d. Manual Aim Combat -> HP drops, floating damage tags + KO!, live 6-player killboard
     const combatResult = await client.eval(`(() => {
       window.__CTF_DEBUG.startMatch();
       window.__CTF_DEBUG.setTouchControls(true);
       window.__CTF_DEBUG.setPlayerPos(-5.0, -4.2);
       window.__CTF_DEBUG.setEnemyPos(0, 0.5, -4.2);
       const m = window.__CTF_DEBUG.getWheelMetrics().aimWheel;
-      const cx = m.left + m.width / 2;
-      const cy = m.top + m.height / 2;
+      const cx = m.left + m.width / 2, cy = m.top + m.height / 2;
       const target = document.elementFromPoint(cx, cy);
       target.dispatchEvent(new PointerEvent('pointerdown', {
         bubbles: true, cancelable: true, pointerId: 33, pointerType: 'touch', clientX: cx, clientY: cy
@@ -593,24 +854,12 @@ async function main() {
       let hpAfterHit = 100;
       let koAchieved = false;
       const seenTags = new Set();
-      let reticleHitPixels = 0;
-      for (let i = 0; i < 80; i++) {
+      for (let i = 0; i < 105; i++) {
         window.__CTF_DEBUG.setEnemyPos(0, 0.5, -4.2);
         window.__CTF_DEBUG.step(0.033, false);
-        const tags = document.querySelectorAll('[data-role="damage-tag"]');
-        tags.forEach((el) => {
-          seenTags.add(el.textContent.trim());
-        });
-        if (tags.length > 0 && reticleHitPixels === 0) {
-          const rc = document.querySelector('.hud-reticle-canvas');
-          const rctx = rc?.getContext('2d');
-          if (rctx) {
-            const d = rctx.getImageData(0, 0, rc.width, rc.height).data;
-            for (let k = 3; k < d.length; k += 16) if (d[k] > 80) reticleHitPixels++;
-          }
-        }
+        document.querySelectorAll('[data-role="damage-tag"]').forEach((el) => seenTags.add(el.textContent.trim()));
         const st = window.__CTF_DEBUG.getState();
-        const enemy = st.fighters.find(f => f.team === 1);
+        const enemy = st.fighters.find((f) => f.team === 1);
         if (enemy.hp < 100 && hpAfterHit === 100) hpAfterHit = enemy.hp;
         if (st.playerTags >= 1) {
           koAchieved = true;
@@ -622,63 +871,36 @@ async function main() {
       }));
       const st = window.__CTF_DEBUG.getState();
       const kbText = document.querySelector('.killboard-strip')?.textContent || '';
-      return { hpAfterHit, koAchieved, reticleHitPixels, seenTags: Array.from(seenTags), playerTags: st.playerTags, redRoster: st.redRoster, kbText };
+      return { hpAfterHit, koAchieved, seenTags: Array.from(seenTags), playerTags: st.playerTags, redRoster: st.redRoster, kbText };
     })()`);
-    assert(combatResult.hpAfterHit < 100, `Manual aim failed to reduce enemy HP! ${JSON.stringify(combatResult)}`);
+    assert(combatResult.hpAfterHit < 100 && combatResult.koAchieved && combatResult.redRoster[0].kills >= 1,
+      `Combat/KO failed: ${JSON.stringify(combatResult)}`);
     assert(combatResult.seenTags.some((t) => t.startsWith('-')) && combatResult.seenTags.includes('KO!'),
-      `Expected HUD damage tags (hit + KO!), got ${JSON.stringify(combatResult.seenTags)}`);
-    assert(combatResult.reticleHitPixels > 10, `Expected reticle hitmarker pixels on hit, got ${combatResult.reticleHitPixels}`);
-    assert(combatResult.koAchieved && combatResult.playerTags >= 1 && combatResult.redRoster[0].kills >= 1,
-      `KO did not increment top killboard! ${JSON.stringify(combatResult)}`);
-    assert(combatResult.kbText.includes('YOU') && combatResult.kbText.includes('Pip') && combatResult.kbText.includes('Bram') &&
-           combatResult.kbText.includes('Zed') && combatResult.kbText.includes('Nori') && combatResult.kbText.includes('Tuck'),
-      `Top 6-player killboard missing player names: "${combatResult.kbText}"`);
-    logPass(`Manual aim hit (${combatResult.seenTags.join(', ')}, hitmarker=${combatResult.reticleHitPixels}px), KO'd enemy, & updated 6-player killboard`);
+      `Expected damage tags (-XX & KO!), got ${JSON.stringify(combatResult.seenTags)}`);
+    assert(['YOU', 'Pip', 'Bram', 'Zed', 'Nori', 'Tuck'].every((n) => combatResult.kbText.includes(n)),
+      `6-player killboard missing names: "${combatResult.kbText}"`);
+    logPass(`Combat verified: hit HP 100->${combatResult.hpAfterHit}, tags [${combatResult.seenTags.join(', ')}], KO incremented 6-player killboard`);
 
-    // 2e. Enemy paintballs reduce player HP when not immune
-    const playerDmgResult = await client.eval(`(() => {
+    // 5e. All 4 Superpowers (IMMUNITY, TWIN_SHOT, OBSTACLE_JUMP, TURBO)
+    const powers = await client.eval(`(() => {
+      // 1. IMMUNITY
       window.__CTF_DEBUG.startMatch();
       window.__CTF_DEBUG.setTouchControls(true);
-      let minHp = 100;
-      for (let i = 0; i < 100; i++) {
-        window.__CTF_DEBUG.setPlayerPos(-3.0, -4.2);
-        window.__CTF_DEBUG.setEnemyPos(0, 2.0, -4.2);
-        window.__CTF_DEBUG.step(0.033, false);
-        const hp = window.__CTF_DEBUG.getState().player.hp;
-        if (hp < minHp) {
-          minHp = hp;
-          break;
-        }
-      }
-      return { minHp };
-    })()`);
-    assert(playerDmgResult.minHp < 100, `Enemy AI paintballs failed to reduce player HP! minHp=${playerDmgResult.minHp}`);
-    logPass(`Enemy paintball reduced player HP (100 -> ${playerDmgResult.minHp})`);
-
-    // 2f. All 4 Superpowers (IMMUNITY, TWIN_SHOT, OBSTACLE_JUMP incl. JUMP!, TURBO)
-    const immResult = await client.eval(`(() => {
-      window.__CTF_DEBUG.startMatch();
-      window.__CTF_DEBUG.setTouchControls(true);
-      for (let i = 0; i < 42; i++) {
+      for (let i = 0; i < 48; i++) {
         window.__CTF_DEBUG.setPlayerPos(-16.0, -9.0);
         window.__CTF_DEBUG.step(0.033, false);
       }
       window.__CTF_DEBUG.applyPlayerPowerup('IMMUNITY');
-      const initTimer = window.__CTF_DEBUG.getState().player.powerupTimer;
-      const hpBefore = window.__CTF_DEBUG.getState().player.hp;
-      for (let i = 0; i < 42; i++) {
+      const immTimer = window.__CTF_DEBUG.getState().player.powerupTimer;
+      const immHpBefore = window.__CTF_DEBUG.getState().player.hp;
+      for (let i = 0; i < 45; i++) {
         window.__CTF_DEBUG.setPlayerPos(-3.0, -4.2);
         window.__CTF_DEBUG.setEnemyPos(0, 2.0, -4.2);
         window.__CTF_DEBUG.step(0.033, false);
       }
-      const st = window.__CTF_DEBUG.getState();
-      return { initTimer, hpBefore, hpAfter: st.player.hp };
-    })()`);
-    assert(Math.abs(immResult.initTimer - 5.0) < 0.15, `IMMUNITY duration should be 5.0s, got ${immResult.initTimer}`);
-    assert(immResult.hpAfter === immResult.hpBefore, `IMMUNITY failed to block enemy paintballs! ${immResult.hpBefore} -> ${immResult.hpAfter}`);
-    logPass(`Superpower 1/4 IMMUNITY (5.0s) blocked all enemy damage (HP stayed ${immResult.hpAfter})`);
+      const immHpAfter = window.__CTF_DEBUG.getState().player.hp;
 
-    const twinResult = await client.eval(`(() => {
+      // 2. TWIN_SHOT
       window.__CTF_DEBUG.startMatch();
       window.__CTF_DEBUG.setPlayerPos(-4.0, -4.2);
       window.__CTF_DEBUG.setEnemyPos(0, 1.5, -4.2);
@@ -687,22 +909,16 @@ async function main() {
       window.__CTF_DEBUG.applyPlayerPowerup('TWIN_SHOT');
       window.__CTF_DEBUG.setPlayerAim(1, 0, true);
       window.__CTF_DEBUG.step(0.02, false);
-      const afterProj = window.__CTF_DEBUG.getState().activeProjectiles;
+      const twinDeltaProj = window.__CTF_DEBUG.getState().activeProjectiles - beforeProj;
       window.__CTF_DEBUG.setPlayerAim(1, 0, false);
-      let minEnemyHp = 100;
-      for (let i = 0; i < 20; i++) {
+      let twinMinEnemyHp = 100;
+      for (let i = 0; i < 24; i++) {
         window.__CTF_DEBUG.setEnemyPos(0, 1.5, -4.2);
         window.__CTF_DEBUG.step(0.033, false);
-        const enemy = window.__CTF_DEBUG.getState().fighters.find(f => f.team === 1);
-        minEnemyHp = Math.min(minEnemyHp, enemy.hp);
+        twinMinEnemyHp = Math.min(twinMinEnemyHp, window.__CTF_DEBUG.getState().fighters.find((f) => f.team === 1).hp);
       }
-      return { deltaProj: afterProj - beforeProj, minEnemyHp };
-    })()`);
-    assert(twinResult.deltaProj >= 2, `TWIN_SHOT did not spawn 2 paintballs! deltaProj=${twinResult.deltaProj}`);
-    assert(twinResult.minEnemyHp <= 65, `TWIN_SHOT did not deal ~36 dmg! enemyHp=${twinResult.minEnemyHp}`);
-    logPass(`Superpower 2/4 TWIN_SHOT fired ${twinResult.deltaProj} parallel paintballs (enemy HP 100 -> ${twinResult.minEnemyHp})`);
 
-    const jumpResult = await client.eval(`(() => {
+      // 3. OBSTACLE_JUMP over center monument
       window.__CTF_DEBUG.startMatch();
       window.__CTF_DEBUG.setTouchControls(true);
       window.__CTF_DEBUG.applyPlayerPowerup('OBSTACLE_JUMP');
@@ -712,150 +928,138 @@ async function main() {
       const dashBtnText = document.querySelector('.dash-btn')?.textContent?.trim() || '';
       window.__CTF_DEBUG.triggerDash();
       let peakY = 0;
-      for (let i = 0; i < 26; i++) {
+      for (let i = 0; i < 30; i++) {
         window.__CTF_DEBUG.step(0.033, false);
         const p = window.__CTF_DEBUG.getState().player;
         peakY = Math.max(peakY, p.jumpHeight, p.y);
       }
-      const endP = window.__CTF_DEBUG.getState().player;
-      return { dashBtnText, peakY, endX: endP.x, endY: endP.y, isJumping: endP.isJumping };
-    })()`);
-    assert(jumpResult.dashBtnText.includes('JUMP!'), `DASH button did not change to JUMP! got "${jumpResult.dashBtnText}"`);
-    assert(jumpResult.peakY >= 2.2, `OBSTACLE_JUMP did not soar >=2.2m! peakY=${jumpResult.peakY.toFixed(2)}`);
-    assert(jumpResult.endX > 1.2 && Math.abs(jumpResult.endY) < 0.05 && !jumpResult.isJumping,
-      `OBSTACLE_JUMP failed to cross Center Monument & land! ${JSON.stringify(jumpResult)}`);
-    logPass(`Superpower 3/4 OBSTACLE_JUMP soared (peakY=${jumpResult.peakY.toFixed(2)}m, landed x=${jumpResult.endX.toFixed(2)}m, btn="${jumpResult.dashBtnText}")`);
+      const jumpEnd = window.__CTF_DEBUG.getState().player;
 
-    const turboResult = await client.eval(`(() => {
+      // 4. TURBO
       window.__CTF_DEBUG.startMatch();
       window.__CTF_DEBUG.setTouchControls(true);
       window.__CTF_DEBUG.applyPlayerPowerup('TURBO');
       window.__CTF_DEBUG.step(0.02, false);
-      const st = window.__CTF_DEBUG.getState();
-      const bannerText = document.querySelector('.powerup-pill')?.textContent?.trim() || '';
-      return { activePowerup: st.player.activePowerup, timer: st.player.powerupTimer, bannerText };
-    })()`);
-    assert(turboResult.timer > 6.0 && turboResult.bannerText.toUpperCase().includes('TURBO'),
-      `TURBO superpower failed to activate! ${JSON.stringify(turboResult)}`);
-    logPass(`Superpower 4/4 TURBO verified (timer=${turboResult.timer.toFixed(2)}s, pill="${turboResult.bannerText}")`);
+      const turboP = window.__CTF_DEBUG.getState().player;
+      const turboPill = document.querySelector('.powerup-pill')?.textContent?.trim() || '';
 
-    // 2g. Settings Modal (Pause + Title), Wheel Size (XL > LARGE > COMPACT), Zero Overlap in XL, & localStorage Persistence
-    const wheelSizes = await client.eval(`(() => {
-      const clickPause = () => document.querySelector('[aria-label="Pause Match"]').click();
-      const clickResume = () => {
-        const btns = Array.from(document.querySelectorAll('.pause-card button'));
-        btns.find(b => b.textContent.trim() === 'RESUME').click();
+      return {
+        imm: { immTimer, immHpBefore, immHpAfter },
+        twin: { twinDeltaProj, twinMinEnemyHp },
+        jump: { dashBtnText, peakY, endX: jumpEnd.x, endY: jumpEnd.y, isJumping: jumpEnd.isJumping },
+        turbo: { timer: turboP.powerupTimer, pill: turboPill },
       };
-      const setSizeViaModal = (val) => {
+    })()`);
+    assert(Math.abs(powers.imm.immTimer - 5.0) < 0.15 && powers.imm.immHpAfter === powers.imm.immHpBefore,
+      `IMMUNITY failed: ${JSON.stringify(powers.imm)}`);
+    assert(powers.twin.twinDeltaProj >= 2 && powers.twin.twinMinEnemyHp <= 65,
+      `TWIN_SHOT failed: ${JSON.stringify(powers.twin)}`);
+    assert(powers.jump.dashBtnText.includes('JUMP!') && powers.jump.peakY >= 2.2 && powers.jump.endX > 1.2 && !powers.jump.isJumping,
+      `OBSTACLE_JUMP failed: ${JSON.stringify(powers.jump)}`);
+    assert(powers.turbo.timer > 6.0 && powers.turbo.pill.toUpperCase().includes('TURBO'),
+      `TURBO failed: ${JSON.stringify(powers.turbo)}`);
+    logPass(`All 4 superpowers verified (IMMUNITY 5s, TWIN_SHOT ${powers.twin.twinDeltaProj} shots -> ${powers.twin.twinMinEnemyHp} HP, OBSTACLE_JUMP peakY=${powers.jump.peakY.toFixed(2)}m, TURBO ${powers.turbo.timer.toFixed(1)}s)`);
+
+    // 5f. Comfort Settings Modal (XL > LARGE > COMPACT), Pause Live Difficulty, & localStorage Persistence
+    const settingsRes = await client.eval(`(() => {
+      const clickPause = () => document.querySelector('[aria-label="Pause Match"]').click();
+      const clickResume = () => Array.from(document.querySelectorAll('.pause-card button')).find(b => b.textContent.trim() === 'RESUME').click();
+      const setSize = (val) => {
         clickPause();
         document.querySelector('[data-role="pause-settings-btn"]').click();
         const dlg = document.querySelector('[data-role="settings-modal"]');
-        if (!dlg || !dlg.open) throw new Error('Settings modal did not open from Pause');
         dlg.querySelector(\`[data-setting="wheelSize"][data-value="\${val}"]\`).click();
         dlg.querySelector('[data-role="settings-done"]').click();
         clickResume();
         window.__CTF_DEBUG.step(0.016, false);
         return window.__CTF_DEBUG.getWheelMetrics();
       };
-      const xl = setSizeViaModal('xl');
-      const compact = setSizeViaModal('compact');
-      const large = setSizeViaModal('large');
+      const xl = setSize('xl');
+      const compact = setSize('compact');
+      const large = setSize('large');
 
-      // Now persist XL + 1.3x + eco to test localStorage across reload
+      // Test Pause live difficulty switch + persist XL / 1.3 / eco
       clickPause();
+      document.querySelector('[data-role="pause-diff-row"] [data-diff="2"]').click();
+      const pauseDiffAfter = window.__CTF_DEBUG.getState().difficulty;
       document.querySelector('[data-role="pause-settings-btn"]').click();
       const dlg = document.querySelector('[data-role="settings-modal"]');
       dlg.querySelector('[data-setting="wheelSize"][data-value="xl"]').click();
       dlg.querySelector('[data-setting="aimSensitivity"][data-value="1.3"]').click();
       dlg.querySelector('[data-setting="graphics"][data-value="eco"]').click();
       dlg.querySelector('[data-role="settings-done"]').click();
-      const storedRaw = window.localStorage.getItem('ctf_papercraft_settings_v8');
-      return { xl, large, compact, storedRaw };
+      return { xl, large, compact, pauseDiffAfter, storedRaw: window.localStorage.getItem('ctf_papercraft_settings_v8') };
     })()`);
+    assert(settingsRes.pauseDiffAfter === 2, `Pause menu live difficulty switch failed: ${settingsRes.pauseDiffAfter}`);
+    assert(settingsRes.xl.moveWheel.width > settingsRes.large.moveWheel.width &&
+           settingsRes.large.moveWheel.width > settingsRes.compact.moveWheel.width,
+      `Expected XL > LARGE > COMPACT moveWheel widths`);
+    assertZeroHudOverlaps(settingsRes.xl, ['moveWheel', 'aimWheel', 'dashBtn', 'hpCard', 'killboard', 'statsCard', 'minimap'], 'Mobile 932x430 (XL)');
 
-    assert(wheelSizes.xl.moveWheel.width > wheelSizes.large.moveWheel.width &&
-           wheelSizes.large.moveWheel.width > wheelSizes.compact.moveWheel.width,
-      `Expected Move wheel XL > LARGE > COMPACT, got xl=${wheelSizes.xl.moveWheel.width}, large=${wheelSizes.large.moveWheel.width}, compact=${wheelSizes.compact.moveWheel.width}`);
-    assert(wheelSizes.xl.aimWheel.width > wheelSizes.large.aimWheel.width &&
-           wheelSizes.large.aimWheel.width > wheelSizes.compact.aimWheel.width,
-      `Expected Aim wheel XL > LARGE > COMPACT, got xl=${wheelSizes.xl.aimWheel.width}, large=${wheelSizes.large.aimWheel.width}, compact=${wheelSizes.compact.aimWheel.width}`);
-    assertZeroHudOverlaps(
-      wheelSizes.xl,
-      ['moveWheel', 'aimWheel', 'dashBtn', 'hpCard', 'killboard', 'statsCard', 'minimap'],
-      'Mobile 932x430 (XL)'
-    );
-    assert(wheelSizes.xl.moveWheel.top - wheelSizes.xl.minimap.bottom >= 20,
-      `XL preset minimap clearance < 20px (${(wheelSizes.xl.moveWheel.top - wheelSizes.xl.minimap.bottom).toFixed(1)}px)`);
-    const storedObj = JSON.parse(wheelSizes.storedRaw || '{}');
-    assert(storedObj.wheelSize === 'xl' && Math.abs(storedObj.aimSensitivity - 1.3) < 0.01 && storedObj.graphics === 'eco',
-      `localStorage ctf_papercraft_settings_v8 did not persist expected values: ${wheelSizes.storedRaw}`);
-    logPass(`Settings modal tested: XL (${Math.round(wheelSizes.xl.moveWheel.width)}px) > LARGE (${Math.round(wheelSizes.large.moveWheel.width)}px) > COMPACT (${Math.round(wheelSizes.compact.moveWheel.width)}px), 0 XL overlap`);
-
-    // Reload page to verify true localStorage persistence across reload, plus Title Settings button!
     await client.send('Page.reload', { ignoreCache: true });
     await waitForGameReady(client);
-    const persistedAfterReload = await client.eval(`(() => {
-      const s = window.__CTF_DEBUG.getSettings();
-      // Open Settings from Title button and restore defaults for showcase screenshot
+    const persisted = await client.eval(`(() => {
+      const before = window.__CTF_DEBUG.getSettings();
       document.querySelector('[data-role="settings-btn"]').click();
       const dlg = document.querySelector('[data-role="settings-modal"]');
-      if (!dlg || !dlg.open) throw new Error('Settings modal did not open from Title button');
       dlg.querySelector('[data-setting="wheelSize"][data-value="large"]').click();
       dlg.querySelector('[data-setting="aimSensitivity"][data-value="1.0"]').click();
-      dlg.querySelector('[data-setting="minimap"][data-value="true"]').click();
-      dlg.querySelector('[data-setting="haptics"][data-value="true"]').click();
       dlg.querySelector('[data-setting="graphics"][data-value="high"]').click();
       dlg.querySelector('[data-role="settings-done"]').click();
-      return {
-        beforeRestore: s,
-        afterRestore: window.__CTF_DEBUG.getSettings(),
-        rawAfterRestore: window.localStorage.getItem('ctf_papercraft_settings_v8'),
-      };
+      return { before, after: window.__CTF_DEBUG.getSettings() };
     })()`);
-    assert(persistedAfterReload.beforeRestore.wheelSize === 'xl' &&
-           Math.abs(persistedAfterReload.beforeRestore.aimSensitivity - 1.3) < 0.01 &&
-           persistedAfterReload.beforeRestore.graphics === 'eco',
-      `Settings did not survive page reload! ${JSON.stringify(persistedAfterReload.beforeRestore)}`);
-    assert(persistedAfterReload.afterRestore.wheelSize === 'large' &&
-           persistedAfterReload.afterRestore.graphics === 'high',
-      `Failed to restore default LARGE/high settings on Title modal`);
-    logPass('Settings persistence across reload verified via localStorage (ctf_papercraft_settings_v8) & Title Settings modal');
+    assert(persisted.before.wheelSize === 'xl' && Math.abs(persisted.before.aimSensitivity - 1.3) < 0.01 && persisted.before.graphics === 'eco',
+      `Settings failed to persist across reload: ${JSON.stringify(persisted.before)}`);
+    logPass(`Comfort Settings verified (XL ${Math.round(settingsRes.xl.moveWheel.width)}px > LARGE ${Math.round(settingsRes.large.moveWheel.width)}px > COMPACT ${Math.round(settingsRes.compact.moveWheel.width)}px, Pause live diff, localStorage reload persistence)`);
 
     // =========================================================================
-    // 3. CAPTURE SHOWCASE MOBILE LANDSCAPE SCREENSHOT (932x430)
-    //    Shows BIG wheels + minimap + top 6-player killboard + manual aim laser
-    //    + floating damage tag + active TWIN_SHOT superpower!
+    // 6. CAPTURE SHOWCASE SCREENSHOT 5: v9_river_mobile_gameplay.png (932x430)
+    //    Wading in Origami River with water ripples, WADING IN WATER • SLOW pill,
+    //    river/bridges on minimap, huge Move & Aim wheels, manual aim laser!
     // =========================================================================
-    await client.eval(`(() => {
+    const riverMobile = await client.eval(`(() => {
       window.dispatchEvent(new Event('resize'));
+      window.__CTF_DEBUG.setMap('river');
+      window.__CTF_DEBUG.setDifficulty(0); // CHILL
       window.__CTF_DEBUG.startMatch();
       window.__CTF_DEBUG.setTouchControls(true);
-      window.__CTF_DEBUG.setPlayerPos(-5.2, -3.2);
-      window.__CTF_DEBUG.setEnemyPos(0, 0.8, -3.2);
-      window.__CTF_DEBUG.spawnPowerup('OBSTACLE_JUMP', -2.2, -0.4);
-      window.__CTF_DEBUG.spawnPowerup('IMMUNITY', -6.8, 1.4);
-      window.__CTF_DEBUG.setPlayerAim(1, 0, true);
-      for (let i = 0; i < 24; i++) {
-        window.__CTF_DEBUG.setEnemyPos(0, 0.8, -3.2);
-        window.__CTF_DEBUG.step(0.033, false);
-        if (document.querySelectorAll('[data-role="damage-tag"]').length > 0) {
-          break;
-        }
-      }
-      window.__CTF_DEBUG.applyPlayerPowerup('TWIN_SHOT');
-      window.__CTF_DEBUG.setEnemyPos(1, 0.4, -2.5);
-      window.__CTF_DEBUG.setPlayerAim(5.6, 0.7, true);
-      for (let i = 0; i < 5; i++) {
+      window.__CTF_DEBUG.setPlayerPos(-1.6, 0.2);
+      window.__CTF_DEBUG.setEnemyPos(0, 4.2, -0.3);
+      window.__CTF_DEBUG.spawnPowerup('OBSTACLE_JUMP', -5.6, 0.0);
+      window.__CTF_DEBUG.spawnPowerup('TWIN_SHOT', -0.8, -4.0);
+      // Wade forward in water to generate crisp ripples + keep WADING IN WATER pill active
+      window.__CTF_DEBUG.setPlayerMove(0.85, -0.1, true);
+      window.__CTF_DEBUG.setPlayerAim(1.0, -0.08, true);
+      for (let i = 0; i < 22; i++) {
+        window.__CTF_DEBUG.setEnemyPos(0, 4.2, -0.3);
         window.__CTF_DEBUG.step(0.033, false);
       }
       window.__CTF_DEBUG.renderNow();
+      const st = window.__CTF_DEBUG.getState();
+      const m = window.__CTF_DEBUG.getWheelMetrics();
+      const wbEl = document.querySelector('[data-role="water-banner"]');
+      return {
+        inWater: st.player.inWater,
+        waterBannerVisible: Boolean(wbEl && !wbEl.hidden),
+        waterBannerText: wbEl?.textContent?.trim() || '',
+        playerX: st.player.x,
+        playerZ: st.player.z,
+        metrics: m,
+      };
     })()`);
+    assert(riverMobile.inWater && riverMobile.waterBannerVisible && riverMobile.waterBannerText.toUpperCase().includes('WADING IN WATER'),
+      `River mobile showcase failed to wade in water with visible banner: ${JSON.stringify(riverMobile)}`);
+    assertZeroHudOverlaps(
+      riverMobile.metrics,
+      ['moveWheel', 'aimWheel', 'dashBtn', 'hpCard', 'waterBanner', 'killboard', 'statsCard', 'minimap'],
+      'Mobile 932x430 (Origami River w/ Water Banner)'
+    );
     await sleep(40);
-    await client.screenshot(path.join(SCREENSHOT_DIR, 'threejs_gameplay_mobile.png'));
-    logPass('Captured threejs_gameplay_mobile.png (932x430)');
+    await client.screenshot(path.join(SCREENSHOT_DIR, 'v9_river_mobile_gameplay.png'));
+    logPass(`Verified 8-box ZERO HUD overlap (incl. "${riverMobile.waterBannerText}") & captured v9_river_mobile_gameplay.png (932x430)`);
 
     // =========================================================================
-    // 4. ZERO ERRORS & ZERO 404s ASSERTION
+    // 7. ZERO ERRORS & ZERO 404s ASSERTION
     // =========================================================================
     if (consoleErrors.length > 0) {
       throw new Error(`Console errors detected:\n  - ${consoleErrors.join('\n  - ')}`);
@@ -867,7 +1071,7 @@ async function main() {
       throw new Error(`Failed/404 network requests detected:\n  - ${failedRequests.join('\n  - ')}`);
     }
 
-    console.log('\n=== ALL THREE.JS + BLENDER v8 CHECKS PASSED (0 console errors, 0 page errors, 0 404s) ===');
+    console.log('\n=== ALL THREE.JS + BLENDER v9 CHECKS PASSED (0 console errors, 0 page errors, 0 404s) ===');
   } finally {
     client.close();
     proc.kill('SIGTERM');

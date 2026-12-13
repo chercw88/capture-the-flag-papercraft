@@ -1,14 +1,15 @@
 import {
-  Difficulty,
+  ALLY_AI_PROFILE,
   FlagState,
   PAINTBALL_SPEED,
   Role,
   Team,
+  getDifficultyProfile,
 } from './constants.js';
 
-// Smart Tactical 3v3 CTF AI Brain matching Godot FighterAI.gd
-// (Striker / Scout / Defender roles, A* obstacle navigation, superpower opportunism,
-// flag carry/escort/intercept, predictive paintball combat, 20%-slower dash cadence).
+// Smart Tactical 3v3 CTF AI Brain with clearly differentiated CHILL / STANDARD / PRO
+// enemy profiles and steady helpful allied bots (A* water-aware navigation, LOS reaction delay,
+// superpower opportunism, flag carry/escort/intercept, predictive combat).
 
 export class FighterAI {
   constructor(fighter, matchCtrl) {
@@ -17,12 +18,42 @@ export class FighterAI {
 
     this._path = [];
     this._pathIdx = 0;
-    this._repathTimer = 0.05 + Math.random() * 0.30;
+    this._repathTimer = 0.05 + Math.random() * 0.25;
     this._strafeDir = Math.random() < 0.5 ? 1 : -1;
     this._strafeTimer = 0.9 + Math.random() * 1.0;
     this._preferredFlankZ = fighter.role === Role.STRIKER ? -9.6 : 9.6;
-    this._fireBurstTimer = 0.9 + Math.random() * 0.7;
+    this._fireBurstTimer = 0.85 + Math.random() * 0.45;
     this._isBurstFiring = true;
+    this._aimJitterTimer = 0;
+    this._aimJitterOffset = 0;
+    this._losLockTimer = 0;
+    this._lastTarget = null;
+    this._smoothMoveX = 0;
+    this._smoothMoveZ = 0;
+  }
+
+  syncProfile() {
+    const f = this.fighter;
+    const mc = this.matchCtrl;
+    if (!f || !mc) return ALLY_AI_PROFILE;
+    const prof = f.team === Team.RED ? ALLY_AI_PROFILE : getDifficultyProfile(mc.difficulty);
+    if (!f.isPlayer) {
+      f.aiSpeedMult = prof.moveSpeedMult;
+      f.aiFireCdMult = prof.fireCooldownMult;
+      f.aiDamageMult = prof.damageMult;
+    }
+    return prof;
+  }
+
+  reset() {
+    const prof = this.syncProfile();
+    this._path = [];
+    this._pathIdx = 0;
+    this._repathTimer = 0;
+    this._losLockTimer = 0;
+    this._lastTarget = null;
+    this._isBurstFiring = true;
+    this._fireBurstTimer = prof.burstOnMin + Math.random() * Math.max(0.05, prof.burstOnMax - prof.burstOnMin);
     this._aimJitterTimer = 0;
     this._aimJitterOffset = 0;
     this._smoothMoveX = 0;
@@ -33,6 +64,8 @@ export class FighterAI {
     const f = this.fighter;
     const mc = this.matchCtrl;
     if (!f || !mc) return;
+
+    const prof = this.syncProfile();
 
     this._repathTimer -= dt;
     this._strafeTimer -= dt;
@@ -46,9 +79,13 @@ export class FighterAI {
 
     if (this._fireBurstTimer <= 0) {
       this._isBurstFiring = !this._isBurstFiring;
-      this._fireBurstTimer = this._isBurstFiring
-        ? 1.15 + Math.random() * 0.70
-        : 0.24 + Math.random() * 0.20;
+      if (this._isBurstFiring) {
+        this._fireBurstTimer =
+          prof.burstOnMin + Math.random() * Math.max(0.05, prof.burstOnMax - prof.burstOnMin);
+      } else {
+        this._fireBurstTimer =
+          prof.burstOffMin + Math.random() * Math.max(0.05, prof.burstOffMax - prof.burstOffMin);
+      }
     }
 
     const ownFlag = mc.getFlag(f.team);
@@ -56,10 +93,10 @@ export class FighterAI {
     const homeBase = mc.getBasePos(f.team);
     const enemyBase = mc.getBasePos(1 - f.team);
 
-    const goalPos = this._chooseObjective(ownFlag, enemyFlag, homeBase, enemyBase);
+    const goalPos = this._chooseObjective(ownFlag, enemyFlag, homeBase, enemyBase, prof);
 
     if (this._repathTimer <= 0) {
-      this._repathTimer = 0.36 + Math.random() * 0.18;
+      this._repathTimer = prof.repathInterval * (0.85 + Math.random() * 0.30);
       if (mc.arenaGrid) {
         this._path = mc.arenaGrid.findPath(f.position, goalPos);
         this._pathIdx = 0;
@@ -100,35 +137,31 @@ export class FighterAI {
       }
     }
 
-    // Combat target selection & predictive aiming
-    const target = this._pickCombatTarget(ownFlag, enemyFlag);
+    // Combat target selection, LOS reaction delay & predictive aiming
+    const target = this._pickCombatTarget(ownFlag, enemyFlag, prof);
     let engaged = false;
     if (target) {
+      if (target !== this._lastTarget) {
+        this._lastTarget = target;
+        this._losLockTimer = 0;
+      }
       const tx = target.position.x - f.position.x;
       const tz = target.position.z - f.position.z;
       const dist = Math.hypot(tx, tz);
       const hasLos = this._hasLineOfSight(f.position, target.position);
 
-      if (dist < 16.0 && hasLos) {
+      if (dist <= prof.engageRange && hasLos) {
         engaged = true;
-        let leadMult = 0.55;
-        let spread = 0.055;
-        if (mc.difficulty === Difficulty.CHILL) {
-          leadMult = 0.28;
-          spread = 0.10;
-        } else if (mc.difficulty === Difficulty.PRO) {
-          leadMult = 0.80;
-          spread = 0.025;
-        }
+        this._losLockTimer += dt;
 
         if (this._aimJitterTimer <= 0) {
-          this._aimJitterTimer = 0.22 + Math.random() * 0.12;
-          this._aimJitterOffset = (Math.random() * 2 - 1) * spread;
+          this._aimJitterTimer = 0.24 + Math.random() * 0.14;
+          this._aimJitterOffset = (Math.random() * 2 - 1) * prof.aimSpreadRad;
         }
 
         const travelT = dist / PAINTBALL_SPEED;
-        const predX = target.position.x + target.velocity.x * travelT * leadMult;
-        const predZ = target.position.z + target.velocity.z * travelT * leadMult;
+        const predX = target.position.x + target.velocity.x * travelT * prof.leadMult;
+        const predZ = target.position.z + target.velocity.z * travelT * prof.leadMult;
         const ax = predX - f.position.x;
         const az = predZ - f.position.z;
         if (ax * ax + az * az > 0.01) {
@@ -136,14 +169,15 @@ export class FighterAI {
           f.aimDir.set(Math.cos(baseAng), 0, Math.sin(baseAng));
         }
 
-        f.wantsFire = dist < 15.0 && (this._isBurstFiring || dist < 6.0);
+        f.wantsFire = this._losLockTimer >= prof.reactionDelay && dist <= prof.engageRange && this._isBurstFiring;
 
-        // Tactical combat strafing
-        if (!f.carriedFlag && dist < 9.5 && dist > 0.01) {
+        // Tactical combat strafing scaled by profile strafeWeight
+        if (!f.carriedFlag && dist < 9.5 && dist > 0.01 && prof.strafeWeight > 0.01) {
           const px = (-tz / dist) * this._strafeDir;
           const pz = (tx / dist) * this._strafeDir;
-          const bx = moveX * 0.65 + px * 0.65;
-          const bz = moveZ * 0.65 + pz * 0.65;
+          const sw = prof.strafeWeight;
+          const bx = moveX * (1.0 - sw * 0.45) + px * sw;
+          const bz = moveZ * (1.0 - sw * 0.45) + pz * sw;
           const bl = Math.hypot(bx, bz);
           if (bl > 0.01) {
             moveX = bx / bl;
@@ -151,16 +185,19 @@ export class FighterAI {
           }
         }
 
-        // 20%-slower dash cadence when escaping with flag or low HP
+        // Dash cadence scaled by profile dashRate
         if ((f.carriedFlag && dist < 6.5) || (f.hp <= 40.0 && dist < 8.0)) {
-          if (Math.random() < dt * 0.94) {
+          if (Math.random() < dt * 0.94 * prof.dashRate) {
             f.wantsDash = true;
           }
         }
       } else {
+        this._losLockTimer = 0;
         f.wantsFire = false;
       }
     } else {
+      this._losLockTimer = 0;
+      this._lastTarget = null;
       f.wantsFire = false;
     }
 
@@ -213,7 +250,7 @@ export class FighterAI {
     return bestAlly === f;
   }
 
-  _chooseObjective(ownFlag, enemyFlag, homeBase, enemyBase) {
+  _chooseObjective(ownFlag, enemyFlag, homeBase, enemyBase, prof) {
     const f = this.fighter;
     const mc = this.matchCtrl;
 
@@ -233,9 +270,9 @@ export class FighterAI {
       }
     }
 
-    // Priority 2.5: Opportunistic nearby superpower within 5.5m
-    if (f.activePowerup === -1 && mc.powerupManager) {
-      const nearPu = mc.powerupManager.getNearestPickup(f.position, 5.5);
+    // Priority 2.5: Opportunistic nearby superpower within profile powerupSeekRange
+    if (f.activePowerup === -1 && mc.powerupManager && prof.powerupSeekRange > 0) {
+      const nearPu = mc.powerupManager.getNearestPickup(f.position, prof.powerupSeekRange);
       if (nearPu) return nearPu.position;
     }
 
@@ -331,11 +368,12 @@ export class FighterAI {
     return enemyBase;
   }
 
-  _pickCombatTarget(ownFlag, enemyFlag) {
+  _pickCombatTarget(ownFlag, enemyFlag, prof) {
     const f = this.fighter;
     const foes = this.matchCtrl.getTeamFighters(1 - f.team);
     const escortingPlayer = this._isAssignedPlayerEscort(enemyFlag);
     const playerCarrier = escortingPlayer ? enemyFlag.carrier : null;
+    const maxSearchDist = Math.max(15.5, (prof?.engageRange || 12.8) + 2.0);
     let best = null;
     let bestScore = -1e9;
 
@@ -343,7 +381,7 @@ export class FighterAI {
       const foe = foes[i];
       if (!foe.isAlive || foe.spawnShieldTimer > 0) continue;
       const d = Math.hypot(f.position.x - foe.position.x, f.position.z - foe.position.z);
-      if (d > 17.5) continue;
+      if (d > maxSearchDist) continue;
       let score = 20.0 - d;
       if (ownFlag.carrier === foe) score += 14.0;
       if (playerCarrier) {

@@ -6,25 +6,25 @@ extends CharacterBody3D
 ## gun recoil, paper-fold dash), render-rate physics interpolation, responsive wall sliding,
 ## dynamic wet enemy paint stains, and crisp overhead/HUD health feedback.
 
-const BASE_MOVE_SPEED: float = 5.71
+const BASE_MOVE_SPEED: float = 4.57
 const FLAG_CARRY_SPEED_MULT: float = 0.87
-const DASH_SPEED: float = 13.46
-const DASH_DURATION: float = 0.32
-const DASH_COOLDOWN: float = 2.94
-const FIRE_COOLDOWN: float = 0.34
+const DASH_SPEED: float = 10.77
+const DASH_DURATION: float = 0.36
+const DASH_COOLDOWN: float = 3.25
+const FIRE_COOLDOWN: float = 0.40
 const MAX_HP: float = 100.0
 const RESPAWN_TIME: float = 3.5
 const SPAWN_SHIELD_TIME: float = 1.2
 
-const ACCEL_RATE: float = 11.9
-const TURN_RATE: float = 15.0
-const DECEL_RATE: float = 10.2
+const ACCEL_RATE: float = 9.52
+const TURN_RATE: float = 12.0
+const DECEL_RATE: float = 8.16
 
 # Superpower tuning constants
-const OBSTACLE_JUMP_DURATION: float = 0.65
+const OBSTACLE_JUMP_DURATION: float = 0.81
 const OBSTACLE_JUMP_PEAK_Y: float = 2.65
-const OBSTACLE_JUMP_SPEED: float = 9.12
-const OBSTACLE_JUMP_COOLDOWN: float = 1.06
+const OBSTACLE_JUMP_SPEED: float = 7.30
+const OBSTACLE_JUMP_COOLDOWN: float = 1.25
 const TWIN_SHOT_OFFSET: float = 0.26
 const TWIN_SHOT_DAMAGE: float = 18.0
 const TURBO_SPEED_MULT: float = 1.30
@@ -36,6 +36,11 @@ var role: int = GameState.Role.STRIKER
 var is_player: bool = false
 var display_name: String = "Coral-1"
 var spawn_pos: Vector3 = Vector3.ZERO
+
+# AI difficulty multipliers (updated by FighterAI; applied when not is_player)
+var ai_speed_mult: float = 1.0
+var ai_fire_cd_mult: float = 1.0
+var ai_damage_mult: float = 1.0
 
 var hp: float = MAX_HP
 var is_alive: bool = true
@@ -633,6 +638,8 @@ func respawn_instant() -> void:
 		_model_root.scale = Vector3(0.15, 0.05, 0.15)
 		var tw := create_tween()
 		tw.tween_property(_model_root, "scale", Vector3.ONE, 0.28).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	if is_instance_valid(_ai_brain):
+		_ai_brain.reset_combat_state()
 	_update_shader_fx()
 	_update_hp_bar(0.0)
 	_emit_player_hud()
@@ -900,6 +907,8 @@ func _physics_process(delta: float) -> void:
 
 	# Movement & collision with frame-rate independent exponential smoothing
 	var speed := BASE_MOVE_SPEED * (FLAG_CARRY_SPEED_MULT if carried_flag != null else 1.0)
+	if not is_player:
+		speed *= ai_speed_mult
 	if role == GameState.Role.SUPPORT:
 		speed *= 1.06
 	elif role == GameState.Role.DEFENDER:
@@ -1028,6 +1037,8 @@ func _physics_process(delta: float) -> void:
 
 func _fire_paintball() -> void:
 	var cd := FIRE_COOLDOWN
+	if not is_player:
+		cd *= ai_fire_cd_mult
 	if has_powerup(PowerupPickup.Type.TURBO):
 		cd /= TURBO_FIRE_RATE_MULT
 	_fire_cd = cd
@@ -1046,6 +1057,7 @@ func _fire_paintball() -> void:
 		visual_muzzle = _muzzle_point.global_position
 		visual_muzzle.y = clampf(visual_muzzle.y, global_position.y + 0.65, global_position.y + 1.02)
 
+	var dmg_mult := 1.0 if is_player else ai_damage_mult
 	if has_powerup(PowerupPickup.Type.TWIN_SHOT):
 		# TWIN_SHOT superpower: fire 2 parallel lines of paintballs simultaneously (18 dmg each)!
 		var right_v := Vector3(-shoot_dir.z, 0.0, shoot_dir.x)
@@ -1055,7 +1067,7 @@ func _fire_paintball() -> void:
 				var lat: Vector3 = right_v * (side * TWIN_SHOT_OFFSET)
 				var pb := Paintball.new()
 				_projectiles_parent.add_child(pb)
-				pb.setup(chest_origin + lat, shoot_dir, team, self, _splat_mgr, visual_muzzle + lat, TWIN_SHOT_DAMAGE)
+				pb.setup(chest_origin + lat, shoot_dir, team, self, _splat_mgr, visual_muzzle + lat, TWIN_SHOT_DAMAGE * dmg_mult)
 		if is_instance_valid(_splat_mgr):
 			_splat_mgr.spawn_paint_splash(visual_muzzle + right_v * TWIN_SHOT_OFFSET, team, 2)
 			_splat_mgr.spawn_paint_splash(visual_muzzle - right_v * TWIN_SHOT_OFFSET, team, 2)
@@ -1063,7 +1075,7 @@ func _fire_paintball() -> void:
 		if is_instance_valid(_projectiles_parent):
 			var pb := Paintball.new()
 			_projectiles_parent.add_child(pb)
-			pb.setup(chest_origin, shoot_dir, team, self, _splat_mgr, visual_muzzle, 20.0)
+			pb.setup(chest_origin, shoot_dir, team, self, _splat_mgr, visual_muzzle, 20.0 * dmg_mult)
 		if is_instance_valid(_splat_mgr):
 			_splat_mgr.spawn_paint_splash(visual_muzzle, team, 2)
 
@@ -1077,7 +1089,7 @@ func _animate_papercraft_rig(dt: float) -> void:
 	_move_blend = lerpf(_move_blend, minf(spd_ratio, 1.0), 1.0 - exp(-12.0 * dt))
 	_dash_blend = lerpf(_dash_blend, 1.0 if (_dash_time > 0.0 or _jump_time > 0.0) else 0.0, 1.0 - exp(-18.0 * dt))
 
-	var phase_speed := lerpf(2.1, 9.2, _move_blend) * lerpf(1.0, 1.70, _dash_blend)
+	var phase_speed := lerpf(2.1, 7.4, _move_blend) * lerpf(1.0, 1.70, _dash_blend)
 	if has_powerup(PowerupPickup.Type.TURBO):
 		phase_speed *= 1.22
 	_walk_phase += dt * phase_speed

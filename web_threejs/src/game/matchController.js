@@ -15,9 +15,11 @@ import {
   RED_SPAWNS,
   Team,
   WIN_SCORE,
+  getDifficultyProfile,
   getTeamColor,
   getTeamName,
 } from './constants.js';
+import { DEFAULT_MAP_ID, MAP_LIST, getMapDef } from './maps.js';
 import { PhysicsWorld } from './physics.js';
 import { ArenaScene } from './arena.js';
 import { SplatManager } from './splats.js';
@@ -29,8 +31,8 @@ import { FighterAI } from './fighterAI.js';
 import { audioEngine } from './audio.js';
 
 // Master 3v3 Capture the Flag Controller.
-// Pure manual aim (auto-aim & auto-fire 100% OFF!), 6 fighters, 2 flags, 4 superpowers,
-// live 6-player killboard stats, keyboard/mouse + huge mobile twin-stick inputs!
+// Pure manual aim (auto-aim & auto-fire 100% OFF!), 4 handcrafted maps, 6 fighters,
+// 2 flags, 4 superpowers, live 6-player killboard stats, keyboard/mouse + huge mobile twin-stick inputs!
 
 const TAP_FIRE_BUFFER = 0.28;
 
@@ -43,6 +45,7 @@ export class MatchController {
 
     this.phase = MatchPhase.TITLE;
     this.difficulty = Difficulty.STANDARD;
+    this.mapId = DEFAULT_MAP_ID;
     this.showTouchControls = true;
 
     // Auto-aim & auto-fire are strictly OFF!
@@ -81,13 +84,14 @@ export class MatchController {
 
     this.physics = new PhysicsWorld();
     this.arena = new ArenaScene(scene, assets, this.physics);
-    this.arenaGrid = this.arena.build();
+    this.arenaGrid = this.arena.build(this.mapId);
 
     this.splatManager = new SplatManager(scene, assets);
     this.projectiles = new ProjectileManager(scene, this.physics, this.splatManager);
     this.powerupManager = new PowerupManager(scene, assets, this.splatManager, {
       onFeed: (text, color) => this._emitFeed(text, color),
     });
+    this.powerupManager.setSpawnSpots?.(this.arena.getPowerupSpots?.());
 
     this.flags = [];
     this.fighters = [];
@@ -125,6 +129,7 @@ export class MatchController {
         scene: this.scene,
         assets: this.assets,
         physics: this.physics,
+        arena: this.arena,
         splatManager: this.splatManager,
         projectiles: this.projectiles,
         cameraRig: this.cameraRig,
@@ -143,6 +148,7 @@ export class MatchController {
         },
       });
       rf.aiBrain = new FighterAI(rf, this);
+      rf.aiBrain.syncProfile();
       this.fighters.push(rf);
       this.redRosterStats.push({
         name: rSpec.name,
@@ -157,6 +163,7 @@ export class MatchController {
         scene: this.scene,
         assets: this.assets,
         physics: this.physics,
+        arena: this.arena,
         splatManager: this.splatManager,
         projectiles: this.projectiles,
         cameraRig: this.cameraRig,
@@ -172,6 +179,7 @@ export class MatchController {
         },
       });
       bf.aiBrain = new FighterAI(bf, this);
+      bf.aiBrain.syncProfile();
       this.fighters.push(bf);
       this.blueRosterStats.push({
         name: bSpec.name,
@@ -266,8 +274,41 @@ export class MatchController {
     return this.fighters.filter((f) => f.team === team);
   }
 
+  setMap(mapId) {
+    const def = getMapDef(mapId);
+    this.mapId = def?.id || DEFAULT_MAP_ID;
+    this.arenaGrid = this.arena.build(this.mapId);
+    this.powerupManager.setSpawnSpots?.(this.arena.getPowerupSpots?.());
+    this.projectiles.clearAll();
+    this.splatManager.clearAllSplats();
+    this.powerupManager.clearAll();
+    this._resetInputState();
+    for (const fl of this.flags) fl.resetToBase(false);
+    for (const f of this.fighters) {
+      f.respawnInstant();
+      f.aiBrain?.reset?.();
+    }
+    this.listeners.onMapChanged?.(this.mapId, def);
+    return def;
+  }
+
+  getNextMapId() {
+    const idx = MAP_LIST.findIndex((m) => m.id === this.mapId);
+    const next = MAP_LIST[(idx + 1) % MAP_LIST.length];
+    return next ? next.id : DEFAULT_MAP_ID;
+  }
+
   setDifficulty(diff) {
-    this.difficulty = diff;
+    const prof = getDifficultyProfile(diff);
+    this.difficulty =
+      prof.id === 'CHILL' ? Difficulty.CHILL :
+      prof.id === 'PRO' ? Difficulty.PRO :
+      Difficulty.STANDARD;
+    for (let i = 0; i < this.fighters.length; i++) {
+      this.fighters[i].aiBrain?.syncProfile?.();
+    }
+    this.listeners.onDifficultyChanged?.(this.difficulty, prof);
+    return prof;
   }
 
   setHapticsEnabled(enabled) {
@@ -279,6 +320,7 @@ export class MatchController {
     this.projectiles.clearAll();
     this._resetInputState();
     this.splatManager.clearAllSplats();
+    this.powerupManager.setSpawnSpots?.(this.arena.getPowerupSpots?.());
     this.powerupManager.resetForMatch();
 
     this.scores = [0, 0];
@@ -296,7 +338,10 @@ export class MatchController {
     this.blueRosterStats.forEach((e) => { e.kills = 0; });
 
     for (const fl of this.flags) fl.resetToBase(false);
-    for (const f of this.fighters) f.respawnInstant();
+    for (const f of this.fighters) {
+      f.respawnInstant();
+      f.aiBrain?.reset?.();
+    }
 
     this.cameraRig.snapToPlayer();
     this.phase = MatchPhase.PLAYING;

@@ -1,7 +1,15 @@
-import { Difficulty, MatchPhase, PALETTE, Team } from '../game/constants.js';
+import {
+  ENEMY_AI_PROFILES,
+  MatchPhase,
+  PALETTE,
+  Team,
+  getDifficultyProfile,
+} from '../game/constants.js';
+import { MAP_LIST, getMapDef } from '../game/maps.js';
 import { audioEngine } from '../game/audio.js';
 
-// Handcrafted Paper-Craft Title Screen, Pause Menu, Comfort Settings Modal, and Victory 6-Player Stats Summary.
+// Handcrafted Paper-Craft Title Screen (4-Map Selector + Difficulty Clarity), Pause Menu,
+// Comfort Settings Modal, and Victory 6-Player Stats Summary with Next Map button.
 
 export class MenuUI {
   constructor(uiLayer, matchCtrl, settingsApi = null) {
@@ -9,12 +17,15 @@ export class MenuUI {
     this.matchCtrl = matchCtrl;
     this.settingsApi = settingsApi;
 
+    this._mapButtons = [];
     this._diffButtons = [];
+    this._pauseDiffButtons = [];
     this._settingButtons = [];
     this._buildTitle();
     this._buildPause();
     this._buildVictory();
     this._buildSettingsDialog();
+    this.syncMapAndDifficulty();
   }
 
   _buildTitle() {
@@ -24,10 +35,12 @@ export class MenuUI {
 
     const card = document.createElement('div');
     card.className = 'paper-card title-card';
+    card.dataset.role = 'title-card';
+    this.titleCardEl = card;
 
     const pill = document.createElement('div');
     pill.className = 'pill';
-    pill.textContent = '3v3 PAPER-CRAFT PAINTBALL • v8 (Three.js + Blender)';
+    pill.textContent = '3v3 PAPER-CRAFT PAINTBALL • v9 (4 Maps • Three.js + Blender)';
 
     const h1 = document.createElement('h1');
     h1.className = 'hero-title';
@@ -37,23 +50,64 @@ export class MenuUI {
     sub.className = 'hero-sub';
     sub.textContent = 'Grab the Cobalt Flag, splatter rivals with paintballs, collect superpowers, and bring it home!';
 
+    // 4-Map Selector Row + 1-line Map Caption
+    const mapGroup = document.createElement('div');
+    mapGroup.className = 'selector-group';
+
+    const mapRow = document.createElement('div');
+    mapRow.className = 'map-row';
+    mapRow.dataset.role = 'map-row';
+    MAP_LIST.forEach((m) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'paper-btn map-btn';
+      btn.dataset.map = m.id;
+      const badgeHtml = m.hasWater
+        ? `<span class="map-btn-badge map-btn-badge--water">${m.badge || 'WATER'}</span>`
+        : `<span class="map-btn-badge">${m.badge || 'MAP'}</span>`;
+      btn.innerHTML = `<span class="map-btn-name">${m.name}</span>${badgeHtml}`;
+      btn.addEventListener('click', () => {
+        audioEngine.playSfx('ui_click', -7.0);
+        this.matchCtrl.setMap(m.id);
+        this.syncMapAndDifficulty();
+      });
+      mapRow.appendChild(btn);
+      this._mapButtons.push(btn);
+    });
+
+    this.mapDescEl = document.createElement('div');
+    this.mapDescEl.className = 'selector-desc';
+    this.mapDescEl.dataset.role = 'map-desc';
+
+    mapGroup.append(mapRow, this.mapDescEl);
+
+    // Difficulty Selector Row + 1-line Difficulty Caption
+    const diffGroup = document.createElement('div');
+    diffGroup.className = 'selector-group';
+
     const diffRow = document.createElement('div');
     diffRow.className = 'diff-row';
-    const names = ['CHILL', 'STANDARD', 'PRO'];
-    names.forEach((nm, idx) => {
+    diffRow.dataset.role = 'diff-row';
+    ENEMY_AI_PROFILES.forEach((prof, idx) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'paper-btn diff-btn';
-      btn.textContent = nm;
+      btn.dataset.diff = String(idx);
+      btn.textContent = prof.label;
       btn.addEventListener('click', () => {
         audioEngine.playSfx('ui_click', -7.0);
         this.matchCtrl.setDifficulty(idx);
-        this._refreshDiffButtons();
+        this.syncMapAndDifficulty();
       });
       diffRow.appendChild(btn);
       this._diffButtons.push(btn);
     });
-    this._refreshDiffButtons();
+
+    this.diffDescEl = document.createElement('div');
+    this.diffDescEl.className = 'selector-desc';
+    this.diffDescEl.dataset.role = 'diff-desc';
+
+    diffGroup.append(diffRow, this.diffDescEl);
 
     const actionsRow = document.createElement('div');
     actionsRow.className = 'title-actions';
@@ -85,17 +139,62 @@ export class MenuUI {
     tip.className = 'control-tip';
     tip.textContent = 'Mobile: Big Twin-Stick Wheels + DASH   |   Desktop: WASD + Mouse + Space';
 
-    card.append(pill, h1, sub, diffRow, actionsRow, tip);
+    card.append(pill, h1, sub, mapGroup, diffGroup, actionsRow, tip);
     this.titleOverlay.appendChild(card);
     this.uiLayer.appendChild(this.titleOverlay);
   }
 
+  syncMapAndDifficulty() {
+    this._refreshMapButtons();
+    this._refreshDiffButtons();
+  }
+
+  onMapChanged() {
+    this._refreshMapButtons();
+  }
+
+  onDifficultyChanged() {
+    this._refreshDiffButtons();
+  }
+
+  _refreshMapButtons() {
+    const activeDef = getMapDef(this.matchCtrl.mapId);
+    const activeId = activeDef?.id || this.matchCtrl.mapId;
+    this._mapButtons.forEach((btn) => {
+      const id = btn.dataset.map;
+      const def = getMapDef(id);
+      const active = id === activeId;
+      btn.classList.toggle('paper-btn--aqua', active && Boolean(def?.hasWater));
+      btn.classList.toggle('paper-btn--blue', active && !def?.hasWater);
+      btn.classList.toggle('paper-btn--cardboard', !active);
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    if (this.mapDescEl && activeDef) {
+      this.mapDescEl.textContent = `${activeDef.fullName} — ${activeDef.subtitle}`;
+    }
+    if (this.pauseMapBadgeEl && activeDef) {
+      this.pauseMapBadgeEl.textContent = `MAP: ${activeDef.fullName.toUpperCase()}`;
+    }
+  }
+
   _refreshDiffButtons() {
+    const prof = getDifficultyProfile(this.matchCtrl.difficulty);
     this._diffButtons.forEach((btn, i) => {
       const active = i === this.matchCtrl.difficulty;
       btn.classList.toggle('paper-btn--blue', active);
       btn.classList.toggle('paper-btn--cardboard', !active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
     });
+    this._pauseDiffButtons.forEach((btn, i) => {
+      const active = i === this.matchCtrl.difficulty;
+      btn.classList.toggle('paper-btn--blue', active);
+      btn.classList.toggle('paper-btn--cardboard', !active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    if (this.diffDescEl && prof) {
+      this.diffDescEl.textContent = prof.desc;
+    }
   }
 
   _buildPause() {
@@ -109,6 +208,29 @@ export class MenuUI {
     const h2 = document.createElement('h2');
     h2.className = 'pause-title';
     h2.textContent = 'MATCH PAUSED';
+
+    this.pauseMapBadgeEl = document.createElement('div');
+    this.pauseMapBadgeEl.className = 'pause-map-badge';
+    this.pauseMapBadgeEl.dataset.role = 'pause-map-badge';
+    this.pauseMapBadgeEl.textContent = 'MAP: STUDIO COURTYARD';
+
+    const pauseDiffRow = document.createElement('div');
+    pauseDiffRow.className = 'pause-diff-row';
+    pauseDiffRow.dataset.role = 'pause-diff-row';
+    ENEMY_AI_PROFILES.forEach((prof, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'paper-btn pause-diff-btn';
+      btn.dataset.diff = String(idx);
+      btn.textContent = prof.label;
+      btn.addEventListener('click', () => {
+        audioEngine.playSfx('ui_click', -7.0);
+        this.matchCtrl.setDifficulty(idx);
+        this.syncMapAndDifficulty();
+      });
+      pauseDiffRow.appendChild(btn);
+      this._pauseDiffButtons.push(btn);
+    });
 
     const resumeBtn = document.createElement('button');
     resumeBtn.type = 'button';
@@ -148,7 +270,7 @@ export class MenuUI {
       this.matchCtrl.returnToTitle();
     });
 
-    card.append(h2, resumeBtn, restartBtn, settingsBtn, titleBtn);
+    card.append(h2, this.pauseMapBadgeEl, pauseDiffRow, resumeBtn, restartBtn, settingsBtn, titleBtn);
     this.pauseOverlay.appendChild(card);
     this.uiLayer.appendChild(this.pauseOverlay);
   }
@@ -385,6 +507,17 @@ export class MenuUI {
       this.matchCtrl.startNewMatch();
     });
 
+    const nextMapBtn = document.createElement('button');
+    nextMapBtn.type = 'button';
+    nextMapBtn.className = 'paper-btn paper-btn--blue';
+    nextMapBtn.dataset.role = 'next-map-btn';
+    nextMapBtn.textContent = 'NEXT MAP';
+    nextMapBtn.addEventListener('click', () => {
+      audioEngine.playSfx('ui_click', -5.0);
+      this.matchCtrl.setMap(this.matchCtrl.getNextMapId());
+      this.matchCtrl.startNewMatch();
+    });
+
     const homeBtn = document.createElement('button');
     homeBtn.type = 'button';
     homeBtn.className = 'paper-btn paper-btn--cardboard';
@@ -394,7 +527,7 @@ export class MenuUI {
       this.matchCtrl.returnToTitle();
     });
 
-    actions.append(againBtn, homeBtn);
+    actions.append(againBtn, nextMapBtn, homeBtn);
     card.append(this.vicTitleEl, this.vicScoreEl, this.vicStatsEl, rosters, actions);
     this.victoryOverlay.appendChild(card);
     this.uiLayer.appendChild(this.victoryOverlay);
@@ -414,6 +547,7 @@ export class MenuUI {
     this.titleOverlay.hidden = phase !== MatchPhase.TITLE;
     this.pauseOverlay.hidden = phase !== MatchPhase.PAUSED;
     this.victoryOverlay.hidden = phase !== MatchPhase.VICTORY;
+    this.syncMapAndDifficulty();
 
     if (phase === MatchPhase.PLAYING || phase === MatchPhase.VICTORY) {
       this.closeSettings();

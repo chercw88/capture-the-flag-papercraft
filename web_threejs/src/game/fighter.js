@@ -22,6 +22,8 @@ import {
   TWIN_SHOT_DAMAGE,
   TURBO_SPEED_MULT,
   TURBO_FIRE_RATE_MULT,
+  WATER_SPEED_MULT,
+  WATER_DASH_MULT,
   PAINTBALL_DAMAGE,
   PALETTE,
   Team,
@@ -48,6 +50,7 @@ export class Fighter {
     this.scene = opts.scene;
     this.assets = opts.assets;
     this.physics = opts.physics;
+    this.arena = opts.arena || null;
     this.splatManager = opts.splatManager;
     this.projectiles = opts.projectiles;
     this.cameraRig = opts.cameraRig;
@@ -59,6 +62,17 @@ export class Fighter {
     this.displayName = opts.displayName;
     this.shortName = opts.shortName;
     this.spawnPos = new THREE.Vector3(opts.spawnPos[0], 0, opts.spawnPos[2]);
+
+    // AI difficulty profile multipliers (applied only when !this.isPlayer)
+    this.aiSpeedMult = 1.0;
+    this.aiFireCdMult = 1.0;
+    this.aiDamageMult = 1.0;
+
+    // Water wading physics state
+    this.inWater = false;
+    this.currentMaxSpeed = BASE_MOVE_SPEED;
+    this._waterRippleAccum = 0;
+    this._wadePhase = 0;
 
     this.position = this.spawnPos.clone();
     this.velocity = new THREE.Vector3();
@@ -494,6 +508,7 @@ export class Fighter {
       dashRatio: dashReady,
       carryingFlag: this.carriedFlag !== null,
       respawnLeft: this.isAlive ? 0 : this.respawnTimer,
+      inWater: this.inWater,
     });
   }
 
@@ -522,6 +537,10 @@ export class Fighter {
     this._shieldPulse = 0;
     this._moveBlend = 0;
     this._dashBlend = 0;
+    this.inWater = false;
+    this.currentMaxSpeed = BASE_MOVE_SPEED;
+    this._waterRippleAccum = 0;
+    this._wadePhase = 0;
     this._moveVel.set(0, 0, 0);
     this._knockbackVel.set(0, 0, 0);
     this.velocity.set(0, 0, 0);
@@ -689,11 +708,18 @@ export class Fighter {
     }
     this.wantsDash = false;
 
-    // Effective speed with role, flag carry, and TURBO multipliers
+    // Water detection (jumping over water stays dry at full jump speed!)
+    const preWaterF = this.arena?.getWaterFactor?.(this.position.x, this.position.z) || 0;
+    this.inWater = preWaterF > 0.1 && !this.isJumping();
+
+    // Effective speed with role, flag carry, TURBO, AI profile, and water multipliers
     let speed = BASE_MOVE_SPEED * (this.carriedFlag ? FLAG_CARRY_SPEED_MULT : 1.0);
     if (this.role === Role.SUPPORT) speed *= 1.06;
     else if (this.role === Role.DEFENDER) speed *= 0.96;
     if (this.hasPowerup(PowerupType.TURBO)) speed *= TURBO_SPEED_MULT;
+    if (!this.isPlayer) speed *= this.aiSpeedMult;
+    if (this.inWater) speed *= WATER_SPEED_MULT;
+    this.currentMaxSpeed = this.isJumping() ? OBSTACLE_JUMP_SPEED : speed;
 
     if (this._jumpTime > 0) {
       this._jumpTime = Math.max(0, this._jumpTime - dt);
@@ -728,10 +754,11 @@ export class Fighter {
       if (this._dashTime > 0) {
         this._dashTime = Math.max(0, this._dashTime - dt);
         const progress = 1 - Math.max(0, Math.min(1, this._dashTime / DASH_DURATION));
-        let dashSpd = DASH_SPEED;
+        const baseDashSpd = this.inWater ? DASH_SPEED * WATER_DASH_MULT : DASH_SPEED;
+        let dashSpd = baseDashSpd;
         if (progress > 0.65) {
           const t = (progress - 0.65) / 0.35;
-          dashSpd = DASH_SPEED + (speed * 1.15 - DASH_SPEED) * t * t;
+          dashSpd = baseDashSpd + (speed * 1.15 - baseDashSpd) * t * t;
         }
         this._moveVel.copy(this._dashDir).multiplyScalar(dashSpd);
         this._dashScrapAccum += dt;
@@ -825,8 +852,36 @@ export class Fighter {
       }
     }
 
+    // Refresh post-step water state & emit wading ripples / audio
+    const postWaterF = this.arena?.getWaterFactor?.(this.position.x, this.position.z) || 0;
+    this.inWater = postWaterF > 0.1 && !this.isJumping();
+    if (!this.isJumping()) {
+      let postSpd = BASE_MOVE_SPEED * (this.carriedFlag ? FLAG_CARRY_SPEED_MULT : 1.0);
+      if (this.role === Role.SUPPORT) postSpd *= 1.06;
+      else if (this.role === Role.DEFENDER) postSpd *= 0.96;
+      if (this.hasPowerup(PowerupType.TURBO)) postSpd *= TURBO_SPEED_MULT;
+      if (!this.isPlayer) postSpd *= this.aiSpeedMult;
+      if (this.inWater) postSpd *= WATER_SPEED_MULT;
+      this.currentMaxSpeed = postSpd;
+    }
+
+    const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+    if (this.inWater && horizSpeed > 0.45) {
+      this._wadePhase += dt * 7.4;
+      this._waterRippleAccum += dt;
+      if (this._waterRippleAccum >= 0.26) {
+        this._waterRippleAccum = 0;
+        this.splatManager?.spawnWaterRipple?.(this.position);
+        if (this.isPlayer) {
+          audioEngine.playWaterStep?.();
+        }
+      }
+    } else if (!this.inWater) {
+      this._waterRippleAccum = 0.22;
+    }
+
     // Golden confetti trail while TURBO is active
-    if (this.hasPowerup(PowerupType.TURBO) && Math.hypot(this.velocity.x, this.velocity.z) > 1.5) {
+    if (this.hasPowerup(PowerupType.TURBO) && horizSpeed > 1.5) {
       this._turboTrailAccum += dt;
       if (this._turboTrailAccum >= 0.095 && this.splatManager) {
         this._turboTrailAccum = 0;
@@ -889,6 +944,7 @@ export class Fighter {
 
   _firePaintball() {
     let cd = FIRE_COOLDOWN;
+    if (!this.isPlayer) cd *= this.aiFireCdMult;
     if (this.hasPowerup(PowerupType.TURBO)) cd /= TURBO_FIRE_RATE_MULT;
     this._fireCd = cd;
     this._recoil = 1.0;
@@ -917,6 +973,9 @@ export class Fighter {
       visualMuzzle.y = Math.max(this.position.y + 0.65, Math.min(this.position.y + 1.02, visualMuzzle.y));
     }
 
+    const twinDmg = this.isPlayer ? TWIN_SHOT_DAMAGE : Math.round(TWIN_SHOT_DAMAGE * this.aiDamageMult);
+    const singleDmg = this.isPlayer ? PAINTBALL_DAMAGE : Math.round(PAINTBALL_DAMAGE * this.aiDamageMult);
+
     if (this.hasPowerup(PowerupType.TWIN_SHOT)) {
       const rightV = new THREE.Vector3(-sz, 0, sx);
       for (const side of [-1, 1]) {
@@ -927,7 +986,7 @@ export class Fighter {
           this.team,
           this,
           visualMuzzle.clone().add(lat),
-          TWIN_SHOT_DAMAGE
+          twinDmg
         );
       }
       this.splatManager?.spawnMuzzlePop?.(visualMuzzle.clone().addScaledVector(rightV, TWIN_SHOT_OFFSET), shootDir, this.team);
@@ -937,7 +996,7 @@ export class Fighter {
         this.splatManager.spawnPaintSplash(visualMuzzle.clone().addScaledVector(rightV, -TWIN_SHOT_OFFSET), this.team, 2);
       }
     } else {
-      this.projectiles.spawn(chestOrigin, shootDir, this.team, this, visualMuzzle, PAINTBALL_DAMAGE);
+      this.projectiles.spawn(chestOrigin, shootDir, this.team, this, visualMuzzle, singleDmg);
       this.splatManager?.spawnMuzzlePop?.(visualMuzzle, shootDir, this.team);
       if (this.splatManager) {
         this.splatManager.spawnPaintSplash(visualMuzzle, this.team, 2);
@@ -1016,15 +1075,16 @@ export class Fighter {
     const dashTarget = (this._dashTime > 0 || this._jumpTime > 0) ? 1.0 : 0.0;
     this._dashBlend += (dashTarget - this._dashBlend) * (1 - Math.exp(-18.0 * dt));
 
-    let phaseSpeed = (2.1 + (9.2 - 2.1) * this._moveBlend) * (1.0 + 0.70 * this._dashBlend);
+    let phaseSpeed = (2.1 + (7.4 - 2.1) * this._moveBlend) * (1.0 + 0.70 * this._dashBlend);
     if (this.hasPowerup(PowerupType.TURBO)) phaseSpeed *= 1.22;
     this._walkPhase += dt * phaseSpeed;
 
     const hopAmp = 0.022 + (0.155 - 0.022) * this._moveBlend;
     const hop = Math.abs(Math.sin(this._walkPhase)) * hopAmp;
+    const wadeBob = this.inWater ? -0.07 + Math.sin(this._wadePhase) * 0.038 : 0;
 
     if (this._bodyPivot) {
-      this._bodyPivot.position.y = 0.56 + (this._jumpTime > 0 ? 0.08 : hop);
+      this._bodyPivot.position.y = 0.56 + (this._jumpTime > 0 ? 0.08 : hop) + wadeBob;
       const leanFwd = (-0.09 * this._moveBlend) * (1 - this._dashBlend) + (-0.26) * this._dashBlend;
       const waddle = this._jumpTime > 0 ? 0 : Math.sin(this._walkPhase) * (0.014 + (0.105 - 0.014) * this._moveBlend);
       this._bodyPivot.rotation.set(leanFwd, 0, waddle);
@@ -1199,6 +1259,8 @@ export class Fighter {
     this.group.visible = false;
     this._jumpTime = 0;
     this._jumpHeight = 0;
+    this.inWater = false;
+    this._waterRippleAccum = 0;
     this.position.y = 0;
     this.clearPowerup();
     this.wantsFire = false;

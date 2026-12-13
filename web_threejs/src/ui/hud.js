@@ -9,17 +9,19 @@ import {
   RED_BASE_POS,
   Team,
   WIN_SCORE,
+  getDifficultyProfile,
 } from '../game/constants.js';
+import { getMapDef } from '../game/maps.js';
 import { audioEngine } from '../game/audio.js';
 import { PaperWheelJoystick } from './joystick.js';
 
 // Handcrafted Paper-Craft Gameplay HUD:
-// - Top Coral vs Cobalt Scoreboard + Gold Pips + Timer
+// - Top Coral vs Cobalt Scoreboard + Gold Pips + Timer (with subtle Map • Difficulty caption)
 // - Top 6-Player Killboard Strip (YOU, Pip, Bram vs Zed, Nori, Tuck)
 // - Animated Multi-Kill Streak Paper Ribbon + Event Feed Ribbon
-// - Top-Left KILLS | FLAGS Badge + Live Paper-Craft Tactical Minimap
+// - Top-Left KILLS | FLAGS Badge + Live Paper-Craft Tactical Minimap (with river & bridges!)
 // - Floating Projected Damage Tags (-20 / -18 / KO!) + Reticle Hitmarker Ticks
-// - Bottom HP Card (with gold damage-drain trail & low-HP pulse) + Superpower Countdown Bar + Carry Banner
+// - Bottom HP Card (with gold damage-drain trail & low-HP pulse) + Superpower Countdown Bar + Water Wading Pill + Carry Banner
 // - HUGE Left Move & Right Manual Aim Wheels + Tactile DASH / JUMP! Button
 // - Offscreen Flag Edge Pointers + Target Reticle Overlay + Utility Buttons
 
@@ -51,6 +53,7 @@ export class GameHUD {
     this._projVec = new THREE.Vector3();
 
     this._buildDom();
+    this.updateMatchBadge();
   }
 
   _buildDom() {
@@ -97,7 +100,8 @@ export class GameHUD {
 
     const timerCard = document.createElement('div');
     timerCard.className = 'timer-card';
-    timerCard.innerHTML = `<div class="timer-cap">FIRST TO ${WIN_SCORE}</div><div class="timer-val">03:00</div>`;
+    timerCard.innerHTML = `<div class="timer-cap" data-role="timer-cap">COURTYARD • STD</div><div class="timer-val">03:00</div>`;
+    this.timerCapEl = timerCard.querySelector('.timer-cap');
     this.timerValEl = timerCard.querySelector('.timer-val');
     scoreBar.appendChild(timerCard);
 
@@ -192,7 +196,7 @@ export class GameHUD {
 
     utilBar.append(this.touchToggleBtn, this.muteBtn, pauseBtn);
 
-    // Bottom-Center Stack: Carry Banner, Superpower Active Pill, HP Card
+    // Bottom-Center Stack: Carry Banner, Water Wading Pill, Superpower Active Pill, HP Card
     const botStack = document.createElement('div');
     botStack.className = 'hud-bottom-center';
     this.root.appendChild(botStack);
@@ -202,6 +206,13 @@ export class GameHUD {
     this.carryBanner.textContent = 'CARRYING COBALT FLAG — RUN HOME!';
     this.carryBanner.hidden = true;
     botStack.appendChild(this.carryBanner);
+
+    this.waterBanner = document.createElement('div');
+    this.waterBanner.className = 'water-banner';
+    this.waterBanner.dataset.role = 'water-banner';
+    this.waterBanner.innerHTML = `<span class="water-banner-dot"></span><span>WADING IN WATER • SLOW</span>`;
+    this.waterBanner.hidden = true;
+    botStack.appendChild(this.waterBanner);
 
     this.powerupPill = document.createElement('div');
     this.powerupPill.className = 'powerup-pill';
@@ -349,6 +360,26 @@ export class GameHUD {
     this.minimapCanvas.hidden = !this.minimapVisible;
   }
 
+  updateMatchBadge() {
+    if (!this.timerCapEl) return;
+    const mapDef = this.matchCtrl.arena?.getMapDef?.() || getMapDef(this.matchCtrl.mapId);
+    const prof = getDifficultyProfile(this.matchCtrl.difficulty);
+    const mapTag = (mapDef?.name || 'COURTYARD').toUpperCase();
+    const diffTag = prof.shortLabel || (prof.id === 'STANDARD' ? 'STD' : prof.id);
+    this.timerCapEl.textContent = `${mapTag} • ${diffTag}`;
+  }
+
+  onMapChanged() {
+    this.updateMatchBadge();
+    if (this.minimapVisible && !this.root.hidden) {
+      this._drawMinimap();
+    }
+  }
+
+  onDifficultyChanged() {
+    this.updateMatchBadge();
+  }
+
   onPhaseChanged(phase) {
     const playing = phase === MatchPhase.PLAYING;
     this.root.hidden = !playing;
@@ -361,12 +392,14 @@ export class GameHUD {
       this._activePowerupId = '';
       this._powerupTimeLeft = 0;
       this.powerupPill.hidden = true;
+      this.waterBanner.hidden = true;
       this.streakBanner.hidden = true;
       this._streakTimer = 0;
       this._hitmarkerTimer = 0;
       this._clearDamageTags();
       this._setJumpBtnStyle(false);
     } else {
+      this.updateMatchBadge();
       this.moveWheel.refreshLayout();
       this.aimWheel.refreshLayout();
       if (this.minimapVisible) this._drawMinimap();
@@ -563,6 +596,7 @@ export class GameHUD {
 
     this.hpValEl.textContent = String(Math.ceil(hp));
     this.carryBanner.hidden = !data.carryingFlag;
+    this.waterBanner.hidden = !Boolean(data.inWater);
     this.respawnBanner.hidden = !(data.respawnLeft > 0.01);
     if (!this.respawnBanner.hidden) {
       this.respawnBanner.textContent = `TAGGED OUT! REFOLDING IN ${data.respawnLeft.toFixed(1)}s`;
@@ -844,6 +878,71 @@ export class GameHUD {
     };
     drawBaseOval(RED_BASE_POS, 'rgba(232, 74, 67, 0.25)', 'rgba(232, 74, 67, 0.72)');
     drawBaseOval(BLUE_BASE_POS, 'rgba(46, 116, 214, 0.25)', 'rgba(46, 116, 214, 0.72)');
+
+    // 2.5. Paper-craft Water Zones (Origami River) & Wooden Bridges BEFORE cover/fighters/flags
+    const arena = this.matchCtrl.arena;
+    const waterZones = arena?.getWaterZones?.() || [];
+    for (let i = 0; i < waterZones.length; i++) {
+      const zone = waterZones[i];
+      const samples = zone?.samples;
+      if (Array.isArray(samples) && samples.length >= 2) {
+        ctx.beginPath();
+        for (let k = 0; k < samples.length; k++) {
+          const s = samples[k];
+          const xL = toX(s.centerX - s.halfWidth);
+          const yL = toY(s.z);
+          if (k === 0) ctx.moveTo(xL, yL);
+          else ctx.lineTo(xL, yL);
+        }
+        for (let k = samples.length - 1; k >= 0; k--) {
+          const s = samples[k];
+          ctx.lineTo(toX(s.centerX + s.halfWidth), toY(s.z));
+        }
+        ctx.closePath();
+        ctx.lineWidth = 3.0;
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.stroke();
+        ctx.fillStyle = '#54C3E4';
+        ctx.fill();
+
+        // Subtle animated paper-craft stream highlight along river centerline
+        ctx.save();
+        ctx.beginPath();
+        for (let k = 0; k < samples.length; k++) {
+          const s = samples[k];
+          const cx = toX(s.centerX);
+          const cy = toY(s.z);
+          if (k === 0) ctx.moveTo(cx, cy);
+          else ctx.lineTo(cx, cy);
+        }
+        ctx.setLineDash([3, 3]);
+        ctx.lineDashOffset = -(this._hudAnimTime * 8) % 6;
+        ctx.lineWidth = 1.0;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    const bridges = arena?.getBridges?.() || [];
+    for (let i = 0; i < bridges.length; i++) {
+      const br = bridges[i];
+      if (!br) continue;
+      const bw = Math.max(4, br.width * scaleX);
+      const bh = Math.max(3, br.depth * scaleY);
+      const bx = toX(br.cx) - bw * 0.5;
+      const by = toY(br.cz) - bh * 0.5;
+      ctx.fillStyle = '#C69560';
+      ctx.fillRect(bx, by, bw, bh);
+      ctx.strokeStyle = '#7A5635';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(bx, by);
+      ctx.lineTo(bx + bw, by);
+      ctx.moveTo(bx, by + bh);
+      ctx.lineTo(bx + bw, by + bh);
+      ctx.stroke();
+    }
 
     // 3. Cover blocks & cylinders
     const physics = this.matchCtrl.physics;

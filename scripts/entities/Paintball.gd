@@ -4,9 +4,9 @@ extends Node3D
 ## High-speed arcing glossy paintball projectile with rock-solid swept hit detection,
 ## smooth render-rate interpolation, vibrant paint trail, and persistent floor splatters.
 
-const SPEED: float = 18.0
-const INITIAL_UP_VEL: float = 0.44
-const GRAVITY: float = 1.48
+const SPEED: float = 14.4
+const INITIAL_UP_VEL: float = 0.35
+const GRAVITY: float = 0.95
 const BALL_RADIUS: float = 0.16
 const FIGHTER_HIT_RADIUS: float = 0.78  # 0.50m fighter body + 0.28m crisp manual-aim paintball envelope
 const FLOOR_IMPACT_Y: float = 0.14
@@ -15,7 +15,7 @@ var team: int = GameState.Team.RED
 var shooter: Node3D = null
 var velocity: Vector3 = Vector3.ZERO
 var damage: float = 20.0
-var max_life: float = 1.69
+var max_life: float = 2.11
 
 var _age: float = 0.0
 var _splat_mgr: SplatManager

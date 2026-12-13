@@ -30,6 +30,8 @@ export class AudioEngine {
     this._loadingPromise = null;
     this._rawArrayBuffers = new Map();
     this._rawBgmBuffer = null;
+    this._lastWaterStepTime = 0;
+    this._waterNoiseBuf = null;
 
     this._bindUnlock();
   }
@@ -373,6 +375,73 @@ export class AudioEngine {
       overtone.start(now);
       osc.stop(now + 0.24);
       overtone.stop(now + 0.24);
+    } catch {
+      // Ignore WebAudio transient errors
+    }
+  }
+
+  _ensureWaterNoiseBuffer() {
+    if (this._waterNoiseBuf || !this.ctx) return this._waterNoiseBuf;
+    const sr = this.ctx.sampleRate || 44100;
+    const len = Math.max(1, Math.floor(sr * 0.14));
+    const buf = this.ctx.createBuffer(1, len, sr);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      // Softly tapered white noise for gentle water splash swish
+      const env = Math.sin((i / len) * Math.PI);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+    this._waterNoiseBuf = buf;
+    return buf;
+  }
+
+  playWaterStep() {
+    if (this.muted || !this.ctx || this.ctx.state !== 'running' || !this.sfxGain) return;
+    const now = this.ctx.currentTime;
+    if (now - this._lastWaterStepTime < 0.28) return;
+    this._lastWaterStepTime = now;
+
+    try {
+      // 1. Soft bandpass-filtered splash swish
+      const noiseBuf = this._ensureWaterNoiseBuffer();
+      if (noiseBuf) {
+        const src = this.ctx.createBufferSource();
+        src.buffer = noiseBuf;
+
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.Q.setValueAtTime(2.2, now);
+        filter.frequency.setValueAtTime(1120 + Math.random() * 220, now);
+        filter.frequency.exponentialRampToValueAtTime(520, now + 0.11);
+
+        const nGain = this.ctx.createGain();
+        nGain.gain.setValueAtTime(0.001, now);
+        nGain.gain.linearRampToValueAtTime(0.11, now + 0.015);
+        nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+
+        src.connect(filter);
+        filter.connect(nGain);
+        nGain.connect(this.sfxGain);
+        src.start(now);
+        src.stop(now + 0.13);
+      }
+
+      // 2. Soft water bubble plop (rising pitch sine blip)
+      const osc = this.ctx.createOscillator();
+      const bGain = this.ctx.createGain();
+      const baseFreq = 290 + Math.random() * 85;
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(baseFreq, now);
+      osc.frequency.exponentialRampToValueAtTime(baseFreq * 2.1, now + 0.068);
+
+      bGain.gain.setValueAtTime(0.001, now);
+      bGain.gain.linearRampToValueAtTime(0.075, now + 0.010);
+      bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+
+      osc.connect(bGain);
+      bGain.connect(this.sfxGain);
+      osc.start(now);
+      osc.stop(now + 0.08);
     } catch {
       // Ignore WebAudio transient errors
     }

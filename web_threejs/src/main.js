@@ -3,21 +3,32 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import './styles/main.css';
 
 import {
+  ACCEL_RATE,
   BASE_MOVE_SPEED,
   DASH_COOLDOWN,
   DASH_DURATION,
   DASH_SPEED,
+  DECEL_RATE,
+  ENEMY_AI_PROFILES,
   FIGHTER_HIT_RADIUS,
   FIRE_COOLDOWN,
   FLAG_CARRY_SPEED_MULT,
   MatchPhase,
+  OBSTACLE_JUMP_COOLDOWN,
+  OBSTACLE_JUMP_DURATION,
+  OBSTACLE_JUMP_SPEED,
   PAINTBALL_GRAVITY,
   PAINTBALL_MAX_LIFE,
   PAINTBALL_SPEED,
   PAINTBALL_UP_VEL,
   PowerupType,
+  TURN_RATE,
   Team,
+  WATER_DASH_MULT,
+  WATER_SPEED_MULT,
+  getDifficultyProfile,
 } from './game/constants.js';
+import { MAP_LIST, getMapDef } from './game/maps.js';
 import { AssetStore } from './game/assets.js';
 import { audioEngine } from './game/audio.js';
 import { CameraRig } from './game/cameraRig.js';
@@ -171,6 +182,14 @@ async function boot() {
       if (hud) hud.onPhaseChanged(phase);
       if (menus) menus.onPhaseChanged(phase);
     },
+    onMapChanged: (mapId, mapDef) => {
+      if (hud) hud.onMapChanged?.(mapId, mapDef);
+      if (menus) menus.onMapChanged?.(mapId, mapDef);
+    },
+    onDifficultyChanged: (diff, profile) => {
+      if (hud) hud.onDifficultyChanged?.(diff, profile);
+      if (menus) menus.onDifficultyChanged?.(diff, profile);
+    },
     onScoreChanged: (r, b) => hud && hud.onScoreChanged(r, b),
     onTimerChanged: (t, ot) => hud && hud.onTimerChanged(t, ot),
     onFlagStatusChanged: (team, st, carrier) => hud && hud.onFlagStatusChanged(team, st, carrier),
@@ -241,7 +260,7 @@ async function boot() {
 
   window.__CTF_DEBUG = {
     ready: true,
-    version: 'v8-threejs-blender',
+    version: 'v9-threejs-blender',
     constants: {
       BASE_MOVE_SPEED,
       FLAG_CARRY_SPEED_MULT,
@@ -249,19 +268,32 @@ async function boot() {
       DASH_DURATION,
       DASH_COOLDOWN,
       FIRE_COOLDOWN,
+      ACCEL_RATE,
+      TURN_RATE,
+      DECEL_RATE,
+      WATER_SPEED_MULT,
+      WATER_DASH_MULT,
       PAINTBALL_SPEED,
       PAINTBALL_UP_VEL,
       PAINTBALL_GRAVITY,
       PAINTBALL_MAX_LIFE,
+      OBSTACLE_JUMP_SPEED,
+      OBSTACLE_JUMP_DURATION,
+      OBSTACLE_JUMP_COOLDOWN,
       FIGHTER_HIT_RADIUS,
+      ENEMY_AI_PROFILES,
     },
     getLoadedModels: () => assets.getLoadedModelNames(),
     getLoadedTextures: () => Array.from(assets.textures.keys()).sort(),
     getState: () => {
       const pf = matchCtrl.playerFighter;
+      const diffProf = getDifficultyProfile(matchCtrl.difficulty);
       return {
         phase: matchCtrl.phase,
         phaseName: ['TITLE', 'PLAYING', 'PAUSED', 'VICTORY'][matchCtrl.phase] || 'UNKNOWN',
+        mapId: matchCtrl.mapId,
+        difficulty: matchCtrl.difficulty,
+        difficultyName: diffProf.id,
         autoAimEnabled: matchCtrl.autoAimEnabled,
         autoFireEnabled: matchCtrl.autoFireEnabled,
         scores: [...matchCtrl.scores],
@@ -278,6 +310,8 @@ async function boot() {
               z: pf.position.z,
               hp: pf.hp,
               isAlive: pf.isAlive,
+              inWater: Boolean(pf.inWater),
+              effectiveSpeed: pf.currentMaxSpeed,
               activePowerup: pf.activePowerup,
               powerupTimer: pf.powerupTimer,
               isJumping: pf.isJumping(),
@@ -296,6 +330,11 @@ async function boot() {
           z: f.position.z,
           hp: f.hp,
           isAlive: f.isAlive,
+          inWater: Boolean(f.inWater),
+          effectiveSpeed: f.currentMaxSpeed,
+          aiSpeedMult: f.aiSpeedMult,
+          aiFireCdMult: f.aiFireCdMult,
+          aiDamageMult: f.aiDamageMult,
           activePowerup: f.activePowerup,
         })),
         activePowerups: matchCtrl.powerupManager.activePickups.map((p) => ({
@@ -314,6 +353,7 @@ async function boot() {
       aimWheel: toBox(hud.aimWheel.visualEl.getBoundingClientRect()),
       dashBtn: toBox(hud.dashBtn.getBoundingClientRect()),
       hpCard: toBox(hud.hpCard.getBoundingClientRect()),
+      waterBanner: toBox(hud.waterBanner.getBoundingClientRect()),
       killboard: toBox(hud.killboardStrip.getBoundingClientRect()),
       statsCard: toBox(hud.statsCard.getBoundingClientRect()),
       minimap: toBox(hud.minimapCanvas.getBoundingClientRect()),
@@ -321,6 +361,32 @@ async function boot() {
     getMinimapRect: () => toBox(hud.minimapCanvas.getBoundingClientRect()),
     getSettings: () => ({ ...currentSettings }),
     applySettings: (partial) => applySettings(partial, true),
+    setMap: (mapId) => {
+      const def = matchCtrl.setMap(mapId);
+      return def ? { id: def.id, name: def.name, fullName: def.fullName, hasWater: Boolean(def.hasWater) } : null;
+    },
+    getMap: () => {
+      const def = matchCtrl.arena?.getMapDef?.() || getMapDef(matchCtrl.mapId);
+      return def ? { id: def.id, name: def.name, fullName: def.fullName, hasWater: Boolean(def.hasWater) } : { id: matchCtrl.mapId };
+    },
+    getMaps: () =>
+      MAP_LIST.map((m) => ({
+        id: m.id,
+        name: m.name,
+        fullName: m.fullName,
+        subtitle: m.subtitle,
+        badge: m.badge,
+        hasWater: Boolean(m.hasWater),
+      })),
+    setDifficulty: (diff) => {
+      const prof = matchCtrl.setDifficulty(diff);
+      return { ...prof };
+    },
+    getDifficultyProfile: (diff = matchCtrl.difficulty) => ({ ...getDifficultyProfile(diff) }),
+    getWaterFactor: (x, z) => matchCtrl.arena?.getWaterFactor?.(x, z) ?? 0,
+    setPlayerMove: (vx, vy, active = true) => {
+      matchCtrl.setTouchMove(vx, vy, Boolean(active));
+    },
     startMatch: () => {
       matchCtrl.startNewMatch();
       return true;

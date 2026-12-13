@@ -21,6 +21,8 @@ const DIRS = [
 export class ArenaGrid {
   constructor() {
     this._blocked = new Uint8Array(COLS * ROWS);
+    this._waterCost = new Float32Array(COLS * ROWS);
+    this._waterCost.fill(1.0);
     this._gScore = new Float32Array(COLS * ROWS);
     this._fScore = new Float32Array(COLS * ROWS);
     this._cameFrom = new Int32Array(COLS * ROWS);
@@ -30,6 +32,7 @@ export class ArenaGrid {
 
   clear() {
     this._blocked.fill(0);
+    this._waterCost.fill(1.0);
   }
 
   worldToGx(x) {
@@ -98,6 +101,29 @@ export class ArenaGrid {
     }
   }
 
+  setWaterQuery(waterFn, waterPenalty = 2.15) {
+    this._waterCost.fill(1.0);
+    if (typeof waterFn !== 'function') return;
+    for (let gz = 0; gz < ROWS; gz++) {
+      for (let gx = 0; gx < COLS; gx++) {
+        const idx = gz * COLS + gx;
+        if (this._blocked[idx] !== 0) continue;
+        const wp = this.gridToWorld(gx, gz);
+        if (waterFn(wp.x, wp.z) > 0.1) {
+          this._waterCost[idx] = waterPenalty;
+        }
+      }
+    }
+  }
+
+  registerWaterFromArena(arena, waterPenalty = 2.15) {
+    if (!arena || typeof arena.getWaterFactor !== 'function') {
+      this._waterCost.fill(1.0);
+      return;
+    }
+    this.setWaterQuery((x, z) => arena.getWaterFactor(x, z), waterPenalty);
+  }
+
   _nearestWalkable(gx, gz) {
     if (this.isWalkable(gx, gz)) return [gx, gz];
     for (let radius = 1; radius <= 6; radius++) {
@@ -129,6 +155,7 @@ export class ArenaGrid {
     const cameFrom = this._cameFrom;
     const closed = this._closed;
     const inOpen = this._inOpen;
+    const waterCost = this._waterCost;
     gScore.fill(1e9);
     fScore.fill(1e9);
     cameFrom.fill(-1);
@@ -145,7 +172,7 @@ export class ArenaGrid {
 
     let found = false;
     let iters = 0;
-    while (open.length > 0 && iters < 480) {
+    while (open.length > 0 && iters < 1200) {
       iters++;
       let bestI = 0;
       let bestF = fScore[open[0]];
@@ -181,7 +208,7 @@ export class ArenaGrid {
         }
         const nIdx = nz * COLS + nx;
         if (closed[nIdx]) continue;
-        const tentG = gScore[cur] + stepCost;
+        const tentG = gScore[cur] + stepCost * waterCost[nIdx];
         if (tentG < gScore[nIdx]) {
           cameFrom[nIdx] = cur;
           gScore[nIdx] = tentG;

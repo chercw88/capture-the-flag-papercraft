@@ -47,6 +47,18 @@ export class SplatManager {
       this._makeDropletMat(0),
       this._makeDropletMat(1),
     ];
+
+    this._waterDropletMat = new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color('#80E5FA'),
+      emissive: new THREE.Color('#2FA4CC'),
+      emissiveIntensity: 0.22,
+      roughness: 0.08,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+      transparent: true,
+      opacity: 0.88,
+      envMapIntensity: 1.5,
+    });
   }
 
   _makeDropletMat(team) {
@@ -456,6 +468,86 @@ export class SplatManager {
         age: 0,
         life: 0.46 + Math.random() * 0.22,
         scale: 0.85 + Math.random() * 0.45,
+      });
+    }
+  }
+
+  spawnWaterRipple(worldPos) {
+    if (!worldPos) return;
+    const px = worldPos.x ?? 0;
+    const pz = worldPos.z ?? 0;
+
+    // Outer crisp foam-white aqua ripple ring on the river surface
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#E8FBFF'),
+      transparent: true,
+      opacity: 0.86,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const outerMesh = new THREE.Mesh(this._ringGeo, outerMat);
+    outerMesh.position.set(px, 0.055, pz);
+    outerMesh.scale.setScalar(0.32);
+    outerMesh.renderOrder = 3;
+    this.group.add(outerMesh);
+    this._rings.push({
+      mesh: outerMesh,
+      mat: outerMat,
+      age: 0,
+      life: 0.48,
+      startScale: 0.32,
+      endScale: 1.62,
+      startOpacity: 0.86,
+    });
+
+    // Subtle secondary turquoise inner ripple ring
+    const innerMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#6ADAF5'),
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const innerMesh = new THREE.Mesh(this._ringGeo, innerMat);
+    innerMesh.position.set(px, 0.058, pz);
+    innerMesh.scale.setScalar(0.18);
+    innerMesh.renderOrder = 3;
+    this.group.add(innerMesh);
+    this._rings.push({
+      mesh: innerMesh,
+      mat: innerMat,
+      age: 0,
+      life: 0.34,
+      startScale: 0.18,
+      endScale: 1.04,
+      startOpacity: 0.72,
+    });
+
+    // 2 tiny glossy aqua splash droplets
+    for (let i = 0; i < 2; i++) {
+      const mesh = new THREE.Mesh(this._dropletGeo, this._waterDropletMat);
+      const ang = Math.random() * Math.PI * 2;
+      mesh.position.set(
+        px + Math.cos(ang) * 0.22,
+        0.09 + Math.random() * 0.06,
+        pz + Math.sin(ang) * 0.22
+      );
+      this.group.add(mesh);
+      const spd = 1.2 + Math.random() * 1.4;
+      this._particles.push({
+        mesh,
+        ownMat: false,
+        vx: Math.cos(ang) * spd,
+        vy: 1.85 + Math.random() * 1.1,
+        vz: Math.sin(ang) * spd,
+        sx: (Math.random() - 0.5) * 10,
+        sy: (Math.random() - 0.5) * 10,
+        sz: (Math.random() - 0.5) * 10,
+        grav: 13.5,
+        drag: 0.6,
+        age: 0,
+        life: 0.26 + Math.random() * 0.10,
+        scale: 0.44 + Math.random() * 0.18,
       });
     }
   }

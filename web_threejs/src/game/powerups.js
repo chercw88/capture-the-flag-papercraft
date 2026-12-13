@@ -243,9 +243,18 @@ export class PowerupManager {
     this.scene.add(this.group);
 
     this.activePickups = [];
+    this._spawnSpots = POWERUP_SPAWN_SPOTS;
     this._spawnTimer = POWERUP_INITIAL_DELAY;
     this._typeBag = [];
     this._refillBag();
+  }
+
+  setSpawnSpots(spots) {
+    if (Array.isArray(spots) && spots.length > 0) {
+      this._spawnSpots = spots;
+    } else {
+      this._spawnSpots = POWERUP_SPAWN_SPOTS;
+    }
   }
 
   resetForMatch() {
@@ -292,6 +301,9 @@ export class PowerupManager {
 
   spawnRandomPowerup() {
     if (this.activePickups.length >= POWERUP_MAX_ACTIVE) return null;
+    const spots = this._spawnSpots && this._spawnSpots.length > 0
+      ? this._spawnSpots
+      : POWERUP_SPAWN_SPOTS;
 
     const occupied = new Set();
     for (const p of this.activePickups) {
@@ -299,9 +311,9 @@ export class PowerupManager {
     }
 
     const candidates = [];
-    for (let idx = 0; idx < POWERUP_SPAWN_SPOTS.length; idx++) {
+    for (let idx = 0; idx < spots.length; idx++) {
       if (occupied.has(idx)) continue;
-      const spot = POWERUP_SPAWN_SPOTS[idx];
+      const spot = spots[idx];
       let tooClose = false;
       for (const p of this.activePickups) {
         const d = Math.hypot(p.position.x - spot[0], p.position.z - spot[2]);
@@ -315,7 +327,7 @@ export class PowerupManager {
 
     if (candidates.length === 0) return null;
     const chosenIdx = candidates[Math.floor(Math.random() * candidates.length)];
-    const spot = POWERUP_SPAWN_SPOTS[chosenIdx];
+    const spot = spots[chosenIdx];
     const ptype = this._nextRandomType();
     return this.spawnPowerupAt({ x: spot[0], z: spot[2] }, ptype, chosenIdx);
   }
