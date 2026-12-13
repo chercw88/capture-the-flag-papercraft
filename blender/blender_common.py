@@ -46,6 +46,13 @@ def init_palette_materials():
         "mat_rock_dark":      ((0.55, 0.54, 0.51, 1.0), 0.92, 0.0),  # Slate shadow paper facet
         "mat_paint_glossy":   ((0.98, 0.34, 0.28, 1.0), 0.14, 0.0),  # Wet acrylic paintballs
         "mat_flower_accent":  ((0.98, 0.78, 0.26, 1.0), 0.85, 0.0),  # Marigold paper flower
+        "mat_pencil_yellow":  ((0.96, 0.76, 0.14, 1.0), 0.44, 0.0),  # Classic No.2 yellow craft pencil shaft
+        "mat_pencil_pink":    ((0.93, 0.55, 0.59, 1.0), 0.92, 0.0),  # Matte rubber pink eraser
+        "mat_pencil_ferrule": ((0.88, 0.72, 0.30, 1.0), 0.32, 0.65), # Crimped brass pencil ferrule
+        "mat_pencil_wood":    ((0.88, 0.72, 0.50, 1.0), 0.86, 0.0),  # Sharpened cedar wood cone
+        "mat_bunting_coral":  ((0.91, 0.29, 0.26, 1.0), 0.88, 0.0),  # Festive Coral bunting pennant
+        "mat_bunting_cobalt": ((0.18, 0.45, 0.84, 1.0), 0.88, 0.0),  # Festive Cobalt bunting pennant
+        "mat_bunting_string": ((0.64, 0.53, 0.39, 1.0), 0.90, 0.0),  # Craft baker's twine cord
     }
     return {k: get_or_create_material(k, col, r, m) for k, (col, r, m) in palette.items()}
 

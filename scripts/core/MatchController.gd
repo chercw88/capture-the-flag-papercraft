@@ -8,6 +8,7 @@ extends Node3D
 var arena_builder: ArenaBuilder
 var arena_grid: ArenaGrid
 var splat_manager: SplatManager
+var powerup_manager: PowerupManager
 var camera_rig: CameraRig
 var projectiles_root: Node3D
 
@@ -24,6 +25,7 @@ const ASSIST_FULL_SNAP_DEG: float = 28.0
 const PAINTBALL_SPEED: float = 22.5
 const LEAD_STRENGTH: float = 0.90
 const TAP_FIRE_BUFFER: float = 0.30
+const MANUAL_AIM_RAY_MAX_DIST: float = 18.0
 
 # Mobile virtual joystick & pure manual aim state (auto-aim & auto-fire disabled)
 var auto_fire_enabled: bool = false
@@ -42,6 +44,9 @@ var _tap_target_timer: float = 0.0
 var _stickiness_target: Fighter = null
 var _stickiness_timer: float = 0.0
 var _lock_ring_3d: MeshInstance3D
+var _manual_aim_hit_enemy: Fighter = null
+var _red_roster_entries: Array = []
+var _blue_roster_entries: Array = []
 
 
 func _ready() -> void:
@@ -61,12 +66,17 @@ func _ready() -> void:
 	projectiles_root.name = "Projectiles"
 	add_child(projectiles_root)
 
-	# 4. Sunlit Diorama Camera Rig
+	# 4. Random Map Superpowers Manager
+	powerup_manager = PowerupManager.new()
+	powerup_manager.name = "PowerupManager"
+	add_child(powerup_manager)
+
+	# 5. Sunlit Diorama Camera Rig
 	camera_rig = CameraRig.new()
 	camera_rig.name = "CameraRig"
 	add_child(camera_rig)
 
-	# 5. Spawn Both Team Flags
+	# 6. Spawn Both Team Flags
 	var red_flag := FlagEntity.new()
 	red_flag.name = "CoralFlag"
 	add_child(red_flag)
@@ -78,17 +88,19 @@ func _ready() -> void:
 	blue_flag.setup(GameState.Team.BLUE, arena_builder.blue_base_pos)
 	flags = [red_flag, blue_flag]
 
-	# 6. Spawn 3v3 Squads (Coral: Player Striker + Scout + Guard | Cobalt: Striker + Scout + Guard)
+	# 7. Spawn 3v3 Squads (Coral: Player Striker + Scout + Guard | Cobalt: Striker + Scout + Guard)
 	var red_roster := [
-		{"role": GameState.Role.STRIKER, "player": true,  "name": "YOU (Coral)"},
-		{"role": GameState.Role.SUPPORT, "player": false, "name": "Pip (Coral)"},
-		{"role": GameState.Role.DEFENDER,"player": false, "name": "Bram (Coral)"},
+		{"role": GameState.Role.STRIKER, "player": true,  "name": "YOU (Coral)", "short": "YOU"},
+		{"role": GameState.Role.SUPPORT, "player": false, "name": "Pip (Coral)", "short": "Pip"},
+		{"role": GameState.Role.DEFENDER,"player": false, "name": "Bram (Coral)", "short": "Bram"},
 	]
 	var blue_roster := [
-		{"role": GameState.Role.STRIKER, "player": false, "name": "Zed (Cobalt)"},
-		{"role": GameState.Role.SUPPORT, "player": false, "name": "Nori (Cobalt)"},
-		{"role": GameState.Role.DEFENDER,"player": false, "name": "Tuck (Cobalt)"},
+		{"role": GameState.Role.STRIKER, "player": false, "name": "Zed (Cobalt)", "short": "Zed"},
+		{"role": GameState.Role.SUPPORT, "player": false, "name": "Nori (Cobalt)", "short": "Nori"},
+		{"role": GameState.Role.DEFENDER,"player": false, "name": "Tuck (Cobalt)", "short": "Tuck"},
 	]
+	_red_roster_entries = []
+	_blue_roster_entries = []
 
 	for i in range(3):
 		var rf := Fighter.new()
@@ -106,6 +118,11 @@ func _ready() -> void:
 			self
 		)
 		fighters.append(rf)
+		_red_roster_entries.append({
+			"name": rf.display_name,
+			"short": red_roster[i]["short"],
+			"is_player": rf.is_player,
+		})
 		if rf.is_player:
 			player_fighter = rf
 
@@ -124,10 +141,17 @@ func _ready() -> void:
 			self
 		)
 		fighters.append(bf)
+		_blue_roster_entries.append({
+			"name": bf.display_name,
+			"short": blue_roster[i]["short"],
+			"is_player": false,
+		})
 
+	GameState.register_roster(_red_roster_entries, _blue_roster_entries)
+	powerup_manager.setup(self, splat_manager)
 	camera_rig.target_node = player_fighter
 
-	# Pulsing 3D paper-gold Target Lock Ring beneath the locked enemy on the diorama floor!
+	# Pulsing 3D Coral-Gold visual halo beneath an enemy when your exact manual aim ray intersects them!
 	_lock_ring_3d = MeshInstance3D.new()
 	var tor := TorusMesh.new()
 	tor.inner_radius = 0.86
@@ -136,10 +160,10 @@ func _ready() -> void:
 	tor.ring_segments = 8
 	_lock_ring_3d.mesh = tor
 	var lmat := StandardMaterial3D.new()
-	lmat.albedo_color = GameState.COL_GOLD
+	lmat.albedo_color = Color(1.0, 0.50, 0.16, 1.0)
 	lmat.emission_enabled = true
 	lmat.emission = GameState.COL_RED_PRIMARY.lerp(GameState.COL_GOLD, 0.55)
-	lmat.emission_energy_multiplier = 1.15
+	lmat.emission_energy_multiplier = 1.25
 	lmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_lock_ring_3d.material_override = lmat
 	_lock_ring_3d.scale = Vector3(1.0, 0.16, 1.0)
@@ -156,7 +180,9 @@ func start_new_match() -> void:
 	_clear_projectiles()
 	_reset_touch_input_state()
 	splat_manager.clear_all_splats()
+	powerup_manager.reset_for_match()
 	GameState.reset_match_stats()
+	GameState.register_roster(_red_roster_entries, _blue_roster_entries)
 	for fl in flags:
 		fl.reset_to_base(false)
 	for f in fighters:
@@ -178,6 +204,7 @@ func set_paused(paused: bool) -> void:
 func return_to_title() -> void:
 	_clear_projectiles()
 	_reset_touch_input_state()
+	powerup_manager.clear_all()
 	GameState.phase = GameState.MatchPhase.TITLE
 	GameState.match_phase_changed.emit(GameState.phase)
 	AudioManager.stop_bgm()
@@ -191,6 +218,7 @@ func _reset_touch_input_state() -> void:
 	touch_firing = false
 	locked_target = null
 	preview_target = null
+	_manual_aim_hit_enemy = null
 	_tap_target = null
 	_tap_target_timer = 0.0
 	_stickiness_target = null
@@ -304,14 +332,111 @@ func _process(delta: float) -> void:
 
 	if GameState.phase == GameState.MatchPhase.PLAYING:
 		_process_player_input()
+		_update_manual_aim_raycast()
 		_tick_match_timer(delta)
+	else:
+		_manual_aim_hit_enemy = null
 
 	_update_3d_lock_ring()
 	_evaluate_ctf_rules()
 
 
+func _update_manual_aim_raycast() -> void:
+	"""Purely visual raycast along the player's exact manual aim_dir against cover (layer 2) & enemies (layer 4). Zero aim snapping!"""
+	_manual_aim_hit_enemy = null
+	if not is_instance_valid(player_fighter) or not player_fighter.is_alive:
+		return
+
+	var dir := Vector3(player_fighter.aim_dir.x, 0.0, player_fighter.aim_dir.z)
+	if dir.length_squared() < 0.0001:
+		dir = Vector3(-sin(player_fighter.visual_yaw), 0.0, -cos(player_fighter.visual_yaw))
+	else:
+		dir = dir.normalized()
+
+	var p_pos := player_fighter.get_interpolated_position()
+	var origin_3d := Vector3(p_pos.x, 0.84, p_pos.z)
+	var max_dist := MANUAL_AIM_RAY_MAX_DIST
+	var end_dist := max_dist
+	var hit_enemy: Fighter = null
+
+	var w3d := get_world_3d()
+	if w3d != null and w3d.direct_space_state != null:
+		var space := w3d.direct_space_state
+
+		# 1. Exact cover / wall stop distance (layer 2)
+		var wall_from := origin_3d + dir * 0.25
+		var wall_to := origin_3d + dir * max_dist
+		var wall_q := PhysicsRayQueryParameters3D.create(wall_from, wall_to)
+		wall_q.collision_mask = 2
+		wall_q.hit_from_inside = true
+		var wall_hit := space.intersect_ray(wall_q)
+		if not wall_hit.is_empty():
+			var wp: Vector3 = wall_hit["position"]
+			end_dist = clampf(Vector2(wp.x - p_pos.x, wp.z - p_pos.z).length(), 0.9, max_dist)
+
+		# 2. Check enemy fighters along exact manual ray (layer 4 physics raycast, skipping teammates)
+		var best_enemy_dist := end_dist
+		var exclude_rids: Array[RID] = [player_fighter.get_rid()]
+		for _iter in range(6):
+			var fq := PhysicsRayQueryParameters3D.create(origin_3d, origin_3d + dir * best_enemy_dist)
+			fq.collision_mask = 4
+			fq.hit_from_inside = true
+			fq.exclude = exclude_rids
+			var fhit := space.intersect_ray(fq)
+			if fhit.is_empty():
+				break
+			var col: Object = fhit["collider"]
+			if col is Fighter:
+				var foe := col as Fighter
+				if foe.team != player_fighter.team and foe.is_alive:
+					var fp := foe.get_interpolated_position()
+					var fd := Vector2(fp.x - p_pos.x, fp.z - p_pos.z).length()
+					if fd <= best_enemy_dist:
+						best_enemy_dist = fd
+						hit_enemy = foe
+					break
+				exclude_rids.append(foe.get_rid())
+			else:
+				break
+
+		# 3. Also match Paintball's swept hit envelope (0.78m) along the exact manual ray with cover LOS check!
+		var dir2 := Vector2(dir.x, dir.z)
+		for foe in get_team_fighters(1 - player_fighter.team):
+			if not is_instance_valid(foe) or not foe.is_alive:
+				continue
+			if foe.get_jump_height() > 1.35:
+				continue
+			var fp := foe.get_interpolated_position()
+			var to_f := Vector2(fp.x - p_pos.x, fp.z - p_pos.z)
+			var proj := to_f.dot(dir2)
+			if proj <= 0.35 or proj >= best_enemy_dist:
+				continue
+			var perp := absf(to_f.x * dir2.y - to_f.y * dir2.x)
+			if perp <= Paintball.FIGHTER_HIT_RADIUS * 0.94:
+				var los_q := PhysicsRayQueryParameters3D.create(origin_3d, Vector3(fp.x, 0.84, fp.z))
+				los_q.collision_mask = 2
+				los_q.hit_from_inside = true
+				if space.intersect_ray(los_q).is_empty():
+					best_enemy_dist = proj
+					hit_enemy = foe
+
+		if hit_enemy != null:
+			end_dist = best_enemy_dist
+
+	_manual_aim_hit_enemy = hit_enemy
+	player_fighter.set_manual_aim_ray(dir, end_dist, hit_enemy != null, hit_enemy)
+
+
 func _update_3d_lock_ring() -> void:
-	if is_instance_valid(_lock_ring_3d):
+	if not is_instance_valid(_lock_ring_3d):
+		return
+	if GameState.phase == GameState.MatchPhase.PLAYING and is_instance_valid(_manual_aim_hit_enemy) and _manual_aim_hit_enemy.is_alive:
+		var ep := _manual_aim_hit_enemy.get_interpolated_position()
+		_lock_ring_3d.visible = true
+		_lock_ring_3d.position = Vector3(ep.x, 0.06, ep.z)
+		var pulse := 1.06 + sin(Time.get_ticks_msec() * 0.015) * 0.10
+		_lock_ring_3d.scale = Vector3(pulse, 0.16, pulse)
+	else:
 		_lock_ring_3d.visible = false
 
 
@@ -376,8 +501,6 @@ func _process_player_input() -> void:
 						player_fighter.aim_dir = aim_v.normalized()
 		elif mv.length() > 0.12:
 			player_fighter.aim_dir = Vector3(mv.x, 0.0, mv.y).normalized()
-
-	player_fighter.set_aim_visual(null)
 
 
 func _has_clear_shot(foe: Fighter) -> bool:

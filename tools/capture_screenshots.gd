@@ -37,16 +37,27 @@ func _process(delta: float) -> void:
 		_save_shot("title_screen.png")
 		# Start a real 3v3 match!
 		_match.start_new_match()
-		# Seed a few vibrant mid-battle paint splatters & have player aim + fire!
+		# Seed vibrant mid-battle paint splatters & sample per-player killboard stats!
 		for i in range(14):
 			var px := randf_range(-10.0, 10.0)
 			var pz := randf_range(-7.5, 7.5)
 			_match.splat_manager.spawn_floor_splat(Vector3(px, 0.0, pz), i % 2, randf_range(0.95, 1.55))
+		# Populate realistic live match kills on the top per-player killboard
+		GameState.record_fighter_kill("YOU (Coral)", GameState.Team.RED, true)
+		GameState.record_fighter_kill("YOU (Coral)", GameState.Team.RED, true)
+		GameState.record_fighter_kill("Pip (Coral)", GameState.Team.RED, false)
+		GameState.record_fighter_kill("Zed (Cobalt)", GameState.Team.BLUE, false)
+		# Spawn visible origami star superpower pickups in midfield + activate TWIN_SHOT on player!
+		_match.powerup_manager.clear_all()
+		_match.powerup_manager.spawn_powerup_at(Vector3(0.0, 0.0, -4.4), PowerupPickup.Type.IMMUNITY)
+		_match.powerup_manager.spawn_powerup_at(Vector3(0.0, 0.0, 4.4), PowerupPickup.Type.OBSTACLE_JUMP)
+		_match.player_fighter.apply_powerup(PowerupPickup.Type.TWIN_SHOT)
 
-	# Stage 1: Move player toward midfield & fire paintballs so we see action + HUD!
+	# Stage 1: Move player toward midfield & fire twin paintballs with manual aim laser + HUD!
 	elif _stage == 1:
 		_match.touch_move_vec = Vector2(0.85, -0.18)
 		_match.touch_aim_vec = Vector2(0.95, 0.15)
+		_match.touch_aim_active = true
 		_match.touch_firing = true
 		if _elapsed >= 3.3:
 			_stage = 2
@@ -54,20 +65,24 @@ func _process(delta: float) -> void:
 			_match.splat_manager.spawn_confetti_burst(Vector3(2.0, 0.5, -1.5), GameState.Team.RED, 18, false)
 			_save_shot("gameplay_hud.png")
 
-	# Stage 2: Close-up hero shot of Blender papercraft troopers, guns, cover & flag!
+	# Stage 2: Close-up hero shot of Blender papercraft troopers, superpower star, wings, cover & flag!
 	elif _stage == 2 and _elapsed >= 3.6:
 		_stage = 3
 		_match.touch_move_vec = Vector2.ZERO
+		_match.touch_aim_active = false
 		_match.touch_firing = false
 		if _hud:
 			_hud.visible = false
 		var p := _match.player_fighter
 		if p and _match.camera_rig and _match.camera_rig.camera:
-			# Place one Cobalt rival & one Coral teammate nearby for a killer hero composition!
+			# Place one Cobalt rival, one Coral teammate with origami wings, & a glowing origami superpower star nearby!
+			_match.powerup_manager.clear_all()
+			_match.powerup_manager.spawn_powerup_at(Vector3(-0.6, 0.0, 2.5), PowerupPickup.Type.IMMUNITY)
 			p.global_position = Vector3(-3.2, 0.0, 1.6)
 			p.aim_dir = Vector3(1.0, 0.0, -0.3).normalized()
 			p.visual_yaw = atan2(-p.aim_dir.x, -p.aim_dir.z)
 			p.hp = 60.0 # Shows subtle wet Cobalt paint stains on Coral cardstock!
+			p.apply_powerup(PowerupPickup.Type.OBSTACLE_JUMP)
 			var blue0 := _match.get_team_fighters(GameState.Team.BLUE)[0]
 			blue0.respawn_instant()
 			blue0.spawn_shield_timer = 0.0
@@ -88,9 +103,9 @@ func _process(delta: float) -> void:
 	elif _stage == 3 and _elapsed >= 3.85:
 		_stage = 4
 		_save_shot("hero_closeup.png")
-		# Stage 4: Full sunlit tabletop diorama overview!
+		# Stage 4: Full sunlit tabletop diorama overview showing giant pencil, tape rolls & bunting!
 		var cam := _match.camera_rig.camera
-		cam.global_position = Vector3(0.0, 31.0, 30.5)
+		cam.global_position = Vector3(0.0, 32.5, 32.0)
 		cam.look_at(Vector3(0.0, 0.0, 0.0), Vector3.UP)
 
 	elif _stage == 4 and _elapsed >= 4.1:

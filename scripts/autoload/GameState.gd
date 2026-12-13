@@ -12,6 +12,8 @@ signal feed_event(text: String, accent_color: Color)
 signal match_phase_changed(phase: int)
 signal player_hud_updated(hp: float, max_hp: float, dash_ratio: float, carrying_flag: bool, respawn_left: float)
 signal player_stats_changed(kills: int, captures: int)
+signal roster_kills_changed(red_entries: Array, blue_entries: Array)
+signal player_powerup_changed(powerup_id: String, label: String, time_left: float, duration: float, accent: Color)
 
 const ARENA_HALF_W: float = 20.4
 const ARENA_HALF_D: float = 13.4
@@ -54,12 +56,14 @@ var time_left: float = MATCH_DURATION
 var is_overtime: bool = false
 var winner_team: int = -1
 
-# Per-match stats for victory summary
+# Per-match stats for victory summary & live top HUD killboard
 var player_tags: int = 0
 var player_captures: int = 0
 var player_returns: int = 0
 var red_total_tags: int = 0
 var blue_total_tags: int = 0
+var red_roster_stats: Array = []
+var blue_roster_stats: Array = []
 
 # Shared procedural textures, fonts & shader cache
 var paper_shader: Shader
@@ -93,6 +97,66 @@ func _ready() -> void:
 	show_touch_controls = true
 
 
+func register_roster(red_entries: Array, blue_entries: Array) -> void:
+	red_roster_stats = []
+	blue_roster_stats = []
+	for item in red_entries:
+		var d: Dictionary = item
+		var full_name := str(d.get("name", "Coral"))
+		var short_name := str(d.get("short", full_name.split(" ")[0]))
+		red_roster_stats.append({
+			"name": full_name,
+			"short": short_name,
+			"kills": 0,
+			"is_player": bool(d.get("is_player", false)),
+		})
+	for item in blue_entries:
+		var d: Dictionary = item
+		var full_name := str(d.get("name", "Cobalt"))
+		var short_name := str(d.get("short", full_name.split(" ")[0]))
+		blue_roster_stats.append({
+			"name": full_name,
+			"short": short_name,
+			"kills": 0,
+			"is_player": bool(d.get("is_player", false)),
+		})
+	roster_kills_changed.emit(red_roster_stats, blue_roster_stats)
+
+
+func record_fighter_kill(killer_name: String, killer_team: int, killer_is_player: bool) -> void:
+	var roster: Array = red_roster_stats if killer_team == Team.RED else blue_roster_stats
+	var matched := false
+	for i in range(roster.size()):
+		var entry: Dictionary = roster[i]
+		if (killer_is_player and bool(entry.get("is_player", false))) or str(entry.get("name", "")) == killer_name or str(entry.get("short", "")) == killer_name:
+			entry["kills"] = int(entry.get("kills", 0)) + 1
+			roster[i] = entry
+			matched = true
+			break
+	if not matched and not killer_name.is_empty():
+		var short_fallback := "YOU" if killer_is_player else killer_name.split(" ")[0]
+		roster.append({
+			"name": killer_name,
+			"short": short_fallback,
+			"kills": 1,
+			"is_player": killer_is_player,
+		})
+
+	if killer_team == Team.RED:
+		red_total_tags += 1
+	else:
+		blue_total_tags += 1
+
+	if killer_is_player:
+		record_player_kill()
+
+	roster_kills_changed.emit(red_roster_stats, blue_roster_stats)
+
+
+func emit_player_powerup(powerup_id: String, label: String, time_left_val: float, duration: float, accent: Color) -> void:
+	player_powerup_changed.emit(powerup_id, label, time_left_val, duration, accent)
+
+
 func reset_match_stats() -> void:
 	scores = [0, 0]
 	time_left = MATCH_DURATION
@@ -103,9 +167,19 @@ func reset_match_stats() -> void:
 	player_returns = 0
 	red_total_tags = 0
 	blue_total_tags = 0
+	for i in range(red_roster_stats.size()):
+		var entry: Dictionary = red_roster_stats[i]
+		entry["kills"] = 0
+		red_roster_stats[i] = entry
+	for i in range(blue_roster_stats.size()):
+		var entry: Dictionary = blue_roster_stats[i]
+		entry["kills"] = 0
+		blue_roster_stats[i] = entry
 	score_changed.emit(0, 0)
 	timer_changed.emit(time_left, false)
 	player_stats_changed.emit(0, 0)
+	roster_kills_changed.emit(red_roster_stats, blue_roster_stats)
+	player_powerup_changed.emit("", "", 0.0, 1.0, Color.WHITE)
 
 
 func record_player_kill() -> void:

@@ -257,8 +257,111 @@ func _setup_phase(next_phase: int) -> void:
 			_match.trigger_player_dash()
 
 		8:
-			# PHASE 8: Full CTF rules pipeline (pickup -> KO drop -> touch return -> capture -> Victory)
-			_run_ctf_rules_tests()
+			# PHASE 8: Random superpower spawning on map + real pickup mechanics + HUD banner
+			_match._clear_projectiles()
+			_clear_inputs()
+			_freeze_ai_on(_target_enemy, true)
+			_park_all_other_fighters(p, _target_enemy)
+			_match.powerup_manager.clear_all()
+			p.respawn_instant()
+			p.spawn_shield_timer = 0.0
+			p.global_position = Vector3(-12.0, 0.0, -9.0)
+			p.velocity = Vector3.ZERO
+
+			# Verify random spawning creates up to MAX_ACTIVE_PICKUPS (3) distinct pickups
+			var spawned_count := 0
+			for _i in range(4):
+				var pu := _match.powerup_manager.spawn_random_powerup()
+				if pu != null:
+					spawned_count += 1
+			if not _check(spawned_count == PowerupManager.MAX_ACTIVE_PICKUPS, "Expected %d random powerups spawned, got %d" % [PowerupManager.MAX_ACTIVE_PICKUPS, spawned_count]): return
+			if not _check(_match.powerup_manager.active_pickups.size() == PowerupManager.MAX_ACTIVE_PICKUPS, "active_pickups size mismatch!"): return
+
+			# Now test deterministic pickup walk-in collection -> activates IMMUNITY (5.0s)
+			_match.powerup_manager.clear_all()
+			var pickup_pos := Vector3(-4.0, 0.0, -4.0)
+			var imm_pu := _match.powerup_manager.spawn_powerup_at(pickup_pos, PowerupPickup.Type.IMMUNITY)
+			if not _check(imm_pu != null, "spawn_powerup_at failed!"): return
+			p.global_position = pickup_pos + Vector3(-1.1, 0.0, 0.0)
+			_match.touch_move_vec = Vector2(1.0, 0.0)
+			_match.touch_move_active = true
+
+		9:
+			# PHASE 9: 5s IMMUNITY superpower blocks real enemy paintball damage (HP stays 100!)
+			_match._clear_projectiles()
+			_clear_inputs()
+			_match.powerup_manager.clear_all()
+			p.respawn_instant()
+			p.spawn_shield_timer = 0.0
+			p.apply_powerup(PowerupPickup.Type.IMMUNITY)
+			if not _check(is_equal_approx(p.powerup_duration, 5.0), "IMMUNITY duration must be 5.0s, got %s" % str(p.powerup_duration)): return
+			if not _check(_hud._powerup_banner.visible and _hud._powerup_lbl.text.contains("IMMUNITY"), "HUD SuperpowerBanner did not show IMMUNITY! text=%s" % _hud._powerup_lbl.text): return
+			p.global_position = Vector3(-3.0, 0.0, -4.0)
+			p.velocity = Vector3.ZERO
+			_player_hp_before = p.hp
+
+			_target_enemy.respawn_instant()
+			_target_enemy.spawn_shield_timer = 0.0
+			_target_enemy.global_position = Vector3(2.2, 0.0, -4.0)
+			_target_enemy.velocity = Vector3.ZERO
+			_target_enemy.aim_dir = Vector3.LEFT
+			_target_enemy.visual_yaw = atan2(-_target_enemy.aim_dir.x, -_target_enemy.aim_dir.z)
+			_target_enemy._fire_cd = 0.0
+			_target_enemy._fire_paintball()
+			if not _check(_match.projectiles_root.get_child_count() >= 1, "Enemy failed to fire paintball at immune player!"): return
+
+		10:
+			# PHASE 10: TWIN_SHOT superpower fires 2 parallel paintballs on a single fire action & both hit!
+			_match._clear_projectiles()
+			_clear_inputs()
+			p.respawn_instant()
+			p.spawn_shield_timer = 0.0
+			p.apply_powerup(PowerupPickup.Type.TWIN_SHOT)
+			if not _check(_hud._powerup_banner.visible and _hud._powerup_lbl.text.contains("2x"), "HUD SuperpowerBanner did not show 2x PAINTBALL! text=%s" % _hud._powerup_lbl.text): return
+			p.global_position = Vector3(-3.5, 0.0, -4.0)
+			p.velocity = Vector3.ZERO
+			p.aim_dir = Vector3.RIGHT
+			p.visual_yaw = atan2(-p.aim_dir.x, -p.aim_dir.z)
+
+			_target_enemy.respawn_instant()
+			_target_enemy.spawn_shield_timer = 0.0
+			_target_enemy.global_position = Vector3(1.8, 0.0, -4.0)
+			_target_enemy.velocity = Vector3.ZERO
+			_enemy_hp_before = _target_enemy.hp
+
+			p._fire_cd = 0.0
+			p._fire_paintball()
+			var balls: Array[Paintball] = []
+			for c in _match.projectiles_root.get_children():
+				if c is Paintball:
+					balls.append(c as Paintball)
+			if not _check(balls.size() == 2, "TWIN_SHOT should spawn exactly 2 paintballs on single fire, got %d" % balls.size()): return
+			var sep_z := absf(balls[0].global_position.z - balls[1].global_position.z)
+			if not _check(sep_z > 0.40 and sep_z < 0.65, "TWIN_SHOT paintballs should be ~0.52m parallel apart, got %.3fm" % sep_z): return
+			var dir_dot := Vector2(balls[0].velocity.x, balls[0].velocity.z).normalized().dot(Vector2(balls[1].velocity.x, balls[1].velocity.z).normalized())
+			if not _check(dir_dot > 0.999, "TWIN_SHOT paintballs are not parallel! dot=%.4f" % dir_dot): return
+
+		11:
+			# PHASE 11: OBSTACLE_JUMP superpower + JUMP! HUD button -> leaps airborne over Center Monument cleanly!
+			_match._clear_projectiles()
+			_clear_inputs()
+			p.respawn_instant()
+			p.spawn_shield_timer = 0.0
+			p.apply_powerup(PowerupPickup.Type.OBSTACLE_JUMP)
+			if not _check(_hud._dash_btn.text == "JUMP!", "HUD DASH button should switch to 'JUMP!' during OBSTACLE_JUMP (got '%s')" % _hud._dash_btn.text): return
+			# Position directly west of Center Monument (centered at 0,0,0) and leap straight +X over it!
+			p.global_position = Vector3(-2.6, 0.0, 0.0)
+			p.velocity = Vector3.ZERO
+			p._move_vel = Vector3.ZERO
+			p.aim_dir = Vector3.RIGHT
+			_match.touch_move_vec = Vector2(1.0, 0.0)
+			_match.touch_move_active = true
+			_dash_peak_speed = 0.0  # Reuse to track peak airborne Y height
+			_match.trigger_player_dash()
+
+		12:
+			# PHASE 12: TURBO superpower + Top Per-Player Killboard live updates (BOTH player AND AI kills!) + CTF rules
+			_run_turbo_killboard_and_ctf_tests()
 
 
 func _physics_process(delta: float) -> void:
@@ -266,7 +369,7 @@ func _physics_process(delta: float) -> void:
 		return
 	_total_t += delta
 	_phase_t += delta
-	if not _check(_total_t < 15.0, "Verification timed out in phase %d!" % _phase): return
+	if not _check(_total_t < 25.0, "Verification timed out in phase %d!" % _phase): return
 
 	var p := _match.player_fighter
 	if not _check(_is_vec3_valid(p.global_position), "NaN detected in player global_position!"): return
@@ -365,33 +468,127 @@ func _physics_process(delta: float) -> void:
 				print("PASS: Clean dash burst (peak=%.1f -> end=%.1f u/s) & jitter-free camera follow (max_step=%.3fm)" % [_dash_peak_speed, spd, _max_cam_step])
 				_setup_phase(8)
 
+		8:
+			# Wait for player to walk into spawned IMMUNITY pickup
+			if p.has_powerup(PowerupPickup.Type.IMMUNITY):
+				if not _check(_match.powerup_manager.active_pickups.is_empty(), "Collected pickup was not removed from active_pickups!"): return
+				if not _check(_hud._powerup_banner.visible, "Superpower HUD banner did not appear on pickup!"): return
+				print("PASS: Random superpower spawning (3 spots) & pickup collection verified (IMMUNITY activated + HUD banner visible)")
+				_setup_phase(9)
+			elif _phase_t > 0.65:
+				_fail("Player failed to collect nearby superpower pickup!")
 
-func _run_ctf_rules_tests() -> void:
-	# Re-enable AI brains cleanly before final CTF checks
+		9:
+			# Real enemy paintball travels 5.2m (~0.23s) and hits immune player -> HP MUST stay 100!
+			if _phase_t > 0.45:
+				if not _check(is_equal_approx(p.hp, 100.0), "IMMUNITY superpower failed to block real enemy paintball! HP dropped to %s" % str(p.hp)): return
+				if not _check(p.has_powerup(PowerupPickup.Type.IMMUNITY) and p.powerup_timer > 4.0, "IMMUNITY timer should still be >4s! timer=%s" % str(p.powerup_timer)): return
+				print("PASS: 5s IMMUNITY superpower blocked real enemy Paintball (HP stayed ", p.hp, ", timer=", snappedf(p.powerup_timer, 0.01), "s)")
+				_setup_phase(10)
+
+		10:
+			# Wait for Twin-Shot parallel paintballs to strike target enemy (both deal 18 dmg = 36 dmg total!)
+			if _phase_t > 0.42:
+				var dmg_dealt := _enemy_hp_before - _target_enemy.hp
+				if not _check(dmg_dealt >= 35.5, "TWIN_SHOT parallel paintballs should deal 36 dmg (2x18), got %.1f dmg (enemy HP=%s)" % [dmg_dealt, str(_target_enemy.hp)]): return
+				print("PASS: TWIN_SHOT fired 2 parallel paintball lines & dealt %.0f damage (enemy HP %.0f -> %.0f)" % [dmg_dealt, _enemy_hp_before, _target_enemy.hp])
+				_setup_phase(11)
+
+		11:
+			# Track Obstacle Jump airborne parabola over Center Monument!
+			_dash_peak_speed = maxf(_dash_peak_speed, p.global_position.y)
+			if _phase_t > 0.60:
+				if not _check(_dash_peak_speed >= 2.2, "OBSTACLE_JUMP did not reach airborne peak over cover! peak_y=%.2fm" % _dash_peak_speed): return
+				if not _check(not p.is_jumping() and is_equal_approx(p.global_position.y, 0.0), "Player did not land cleanly on arena floor! y=%.2f" % p.global_position.y): return
+				if not _check(p.global_position.x > 1.4, "OBSTACLE_JUMP failed to cross Center Monument to east side! x=%.2f" % p.global_position.x): return
+				if not _check(not p._is_overlapping_cover(p.global_position), "Player landed stuck inside cover after OBSTACLE_JUMP! pos=%s" % str(p.global_position)): return
+				p.clear_powerup()
+				if not _check(_hud._dash_btn.text == "DASH", "HUD button failed to restore to 'DASH' after OBSTACLE_JUMP cleared! text=%s" % _hud._dash_btn.text): return
+				print("PASS: OBSTACLE_JUMP soared over Center Monument (peak_y=%.2fm, landed x=%.2fm, JUMP!->DASH restored)" % [_dash_peak_speed, p.global_position.x])
+				_setup_phase(12)
+
+
+func _collect_labels_text(root: Node) -> String:
+	var parts: PackedStringArray = []
+	_gather_labels(root, parts)
+	return " ".join(parts)
+
+
+func _gather_labels(node: Node, out: PackedStringArray) -> void:
+	if node.is_queued_for_deletion():
+		return
+	if node is Label:
+		out.append((node as Label).text)
+	for c in node.get_children():
+		_gather_labels(c, out)
+
+
+func _run_turbo_killboard_and_ctf_tests() -> void:
+	var p := _match.player_fighter
+
+	# 1. Verify TURBO superpower reduces fire cooldown cleanly
+	p.respawn_instant()
+	p.apply_powerup(PowerupPickup.Type.TURBO)
+	p._fire_cd = 0.0
+	p._fire_paintball()
+	if not _check(p._fire_cd < Fighter.FIRE_COOLDOWN - 0.03, "TURBO failed to boost fire cadence! cd=%s vs base=%s" % [str(p._fire_cd), str(Fighter.FIRE_COOLDOWN)]): return
+	p.clear_powerup()
+	print("PASS: TURBO superpower fire-rate boost verified (cd=%.3fs < %.3fs)" % [p._fire_cd, Fighter.FIRE_COOLDOWN])
+
+	# 2. Verify Top Per-Player Killboard displays all 6 players & updates live for BOTH player AND AI kills!
+	var red_ai := _match.get_team_fighters(GameState.Team.RED)[1]  # Pip
+	var blue_ai := _match.get_team_fighters(GameState.Team.BLUE)[0] # Zed
+	var blue_ai2 := _match.get_team_fighters(GameState.Team.BLUE)[1] # Nori
+	var red_ai2 := _match.get_team_fighters(GameState.Team.RED)[2] # Bram
+
+	# Verify player kill from Phase 5 is reflected in red_roster_stats & top HUD killboard
+	if not _check(GameState.red_roster_stats.size() == 3 and GameState.blue_roster_stats.size() == 3, "Expected 3 Coral + 3 Cobalt roster entries!"): return
+	if not _check(int(GameState.red_roster_stats[0]["kills"]) >= 1, "Player kill missing from red_roster_stats[0]!"): return
+
+	# Score an AI kill by Coral Scout (Pip) against Cobalt Nori
+	blue_ai2.respawn_instant()
+	blue_ai2.spawn_shield_timer = 0.0
+	blue_ai2.take_paintball_hit(120.0, GameState.Team.RED, red_ai, Vector3.RIGHT)
+
+	# Score an AI kill by Cobalt Striker (Zed) against Coral Bram
+	red_ai2.respawn_instant()
+	red_ai2.spawn_shield_timer = 0.0
+	red_ai2.take_paintball_hit(120.0, GameState.Team.BLUE, blue_ai, Vector3.LEFT)
+
+	if not _check(int(GameState.red_roster_stats[1]["kills"]) == 1, "Coral AI (Pip) kill not recorded in red_roster_stats!"): return
+	if not _check(int(GameState.blue_roster_stats[0]["kills"]) == 1, "Cobalt AI (Zed) kill not recorded in blue_roster_stats!"): return
+
+	var red_strip_txt := _collect_labels_text(_hud._red_kill_box)
+	var blue_strip_txt := _collect_labels_text(_hud._blue_kill_box)
+	if not _check(red_strip_txt.contains("YOU") and red_strip_txt.contains("Pip") and red_strip_txt.contains("Bram"), "Top Coral killboard missing player names! got: '%s'" % red_strip_txt): return
+	if not _check(blue_strip_txt.contains("Zed") and blue_strip_txt.contains("Nori") and blue_strip_txt.contains("Tuck"), "Top Cobalt killboard missing player names! got: '%s'" % blue_strip_txt): return
+	if not _check(red_strip_txt.contains("Pip 1") and blue_strip_txt.contains("Zed 1"), "Top killboard did not update live for AI kills! red='%s' blue='%s'" % [red_strip_txt, blue_strip_txt]): return
+	print("PASS: Top Per-Player Killboard live for all 6 players (player + AI kills): Coral=[", red_strip_txt, "] | Cobalt=[", blue_strip_txt, "]")
+
+	# 3. Full CTF rules pipeline
 	for f in _match.fighters:
 		_freeze_ai_on(f, false)
 	_clear_inputs()
 
-	var p := _match.player_fighter
 	p.respawn_instant()
 	var blue_flag := _match.get_flag(GameState.Team.BLUE)
 	var red_flag := _match.get_flag(GameState.Team.RED)
 	blue_flag.reset_to_base(false)
 	red_flag.reset_to_base(false)
 
-	# 1. Enemy flag pickup
+	# 3a. Enemy flag pickup
 	p.global_position = blue_flag.global_position
 	_match._evaluate_ctf_rules()
 	if not _check(p.carried_flag == blue_flag and blue_flag.state == FlagEntity.State.CARRIED, "Enemy flag pickup failed!"): return
 	print("PASS: Enemy flag pickup verified")
 
-	# 2. KO -> drops enemy flag
+	# 3b. KO -> drops enemy flag
 	p.spawn_shield_timer = 0.0
 	var dealt := p.take_paintball_hit(120.0, GameState.Team.BLUE, _match.get_team_fighters(GameState.Team.BLUE)[0], Vector3.LEFT)
 	if not _check(dealt and not p.is_alive and blue_flag.state == FlagEntity.State.DROPPED, "KO flag drop failed!"): return
 	print("PASS: Paint-tag KO & flag drop verified")
 
-	# 3. Blue defender touches dropped blue flag -> instant return
+	# 3c. Blue defender touches dropped blue flag -> instant return
 	var blue_def := _match.get_team_fighters(GameState.Team.BLUE)[2]
 	blue_def.respawn_instant()
 	blue_def.global_position = blue_flag.global_position
@@ -399,7 +596,7 @@ func _run_ctf_rules_tests() -> void:
 	if not _check(blue_flag.state == FlagEntity.State.AT_BASE, "Dropped flag return failed!"): return
 	print("PASS: Dropped flag touch-return verified")
 
-	# 4. Respawn player, grab enemy flag, bring home to Red Base -> +1 Capture
+	# 3d. Respawn player, grab enemy flag, bring home to Red Base -> +1 Capture
 	p.respawn_instant()
 	red_flag.reset_to_base(false)
 	p.global_position = blue_flag.global_position
@@ -410,7 +607,7 @@ func _run_ctf_rules_tests() -> void:
 	if not _check(GameState.player_captures == 1 and _hud._captures_val_lbl.text == "1", "Live HUD Flags Captured counter did not update! text=%s" % _hud._captures_val_lbl.text): return
 	print("PASS: Flag capture & live HUD Flags Captured verified (Coral 1 - 0 Cobalt, FLAGS=1)")
 
-	# 5. Winning match at 3 captures triggers VICTORY cleanly
+	# 3e. Winning match at 3 captures triggers VICTORY cleanly
 	GameState.scores[GameState.Team.RED] = 2
 	p.global_position = blue_flag.global_position
 	_match._evaluate_ctf_rules()

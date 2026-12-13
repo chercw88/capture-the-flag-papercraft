@@ -16,9 +16,28 @@ var _blue_flag_badge: Label
 var _red_pips: Array[Panel] = []
 var _blue_pips: Array[Panel] = []
 
+var _killboard_row: HBoxContainer
+var _red_kill_panel: PanelContainer
+var _blue_kill_panel: PanelContainer
+var _red_kill_box: HBoxContainer
+var _blue_kill_box: HBoxContainer
+var _last_red_kills_sum: int = 0
+var _last_blue_kills_sum: int = 0
+
 var _feed_panel: PanelContainer
 var _feed_lbl: Label
 var _feed_timer: float = 0.0
+
+var _powerup_banner: PanelContainer
+var _powerup_dot: Panel
+var _powerup_lbl: Label
+var _powerup_bar_bg: Panel
+var _powerup_bar_fill: ColorRect
+var _active_powerup_id: String = ""
+var _powerup_time_left: float = 0.0
+var _powerup_duration: float = 1.0
+var _powerup_accent: Color = GameState.COL_GOLD
+var _is_jump_btn_styled: bool = false
 
 var _hp_panel: PanelContainer
 var _hp_bar_bg: Panel
@@ -109,6 +128,7 @@ func setup(p_match: MatchController) -> void:
 	layer = 10
 	_build_ui()
 	_connect_signals()
+	_refresh_killboard_strip(GameState.red_roster_stats, GameState.blue_roster_stats, false)
 	_on_phase_changed(GameState.phase)
 
 
@@ -118,7 +138,31 @@ func _build_ui() -> void:
 	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_root)
 
-	# --- 0. NON-BLOCKING SCREEN-EDGE HIT FLASH + TARGET LOCK RETICLE ---
+	# --- 0. SUBTLE WARM CRAFT-STUDIO EDGE VIGNETTE + HIT FLASH + TARGET RETICLE ---
+	var vig := TextureRect.new()
+	vig.name = "CraftEdgeVignette"
+	vig.set_anchors_preset(Control.PRESET_FULL_RECT)
+	vig.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vig.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	vig.stretch_mode = TextureRect.STRETCH_SCALE
+	var vig_tex := GradientTexture2D.new()
+	vig_tex.width = 256
+	vig_tex.height = 256
+	vig_tex.fill = GradientTexture2D.FILL_RADIAL
+	vig_tex.fill_from = Vector2(0.5, 0.5)
+	vig_tex.fill_to = Vector2(1.0, 0.5)
+	var vig_grad := Gradient.new()
+	vig_grad.offsets = PackedFloat32Array([0.0, 0.62, 0.84, 1.0])
+	vig_grad.colors = PackedColorArray([
+		Color(0.18, 0.11, 0.05, 0.0),
+		Color(0.18, 0.11, 0.05, 0.0),
+		Color(0.18, 0.11, 0.05, 0.07),
+		Color(0.16, 0.09, 0.04, 0.21),
+	])
+	vig_tex.gradient = vig_grad
+	vig.texture = vig_tex
+	_root.add_child(vig)
+
 	_damage_flash_frame = Panel.new()
 	_damage_flash_frame.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_damage_flash_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -141,8 +185,8 @@ func _build_ui() -> void:
 	top_bar.anchor_bottom = 0.0
 	top_bar.offset_left = -290
 	top_bar.offset_right = 290
-	top_bar.offset_top = 12
-	top_bar.offset_bottom = 78
+	top_bar.offset_top = 10
+	top_bar.offset_bottom = 74
 	top_bar.alignment = BoxContainer.ALIGNMENT_CENTER
 	top_bar.add_theme_constant_override("separation", 10)
 	top_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -154,7 +198,7 @@ func _build_ui() -> void:
 
 	# Center Match Timer Tag
 	var timer_panel := PanelContainer.new()
-	timer_panel.custom_minimum_size = Vector2(118, 60)
+	timer_panel.custom_minimum_size = Vector2(118, 58)
 	timer_panel.add_theme_stylebox_override("panel", PaperStyle.make_card_style(GameState.COL_PAPER_CREAM, GameState.COL_PAPER_WHITE, 14, 4, 8))
 	var tv := VBoxContainer.new()
 	tv.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -176,15 +220,39 @@ func _build_ui() -> void:
 	var blue_card := _make_team_score_card(GameState.Team.BLUE)
 	top_bar.add_child(blue_card)
 
-	# --- 2. EVENT RIBBON TICKER ---
+	# --- 1B. COMPACT PER-PLAYER KILLBOARD STRIP (DIRECTLY BELOW TOP SCOREBOARD) ---
+	_killboard_row = HBoxContainer.new()
+	_killboard_row.name = "KillboardStrip"
+	_killboard_row.anchor_left = 0.5
+	_killboard_row.anchor_right = 0.5
+	_killboard_row.anchor_top = 0.0
+	_killboard_row.anchor_bottom = 0.0
+	_killboard_row.offset_left = -310
+	_killboard_row.offset_right = 310
+	_killboard_row.offset_top = 77
+	_killboard_row.offset_bottom = 107
+	_killboard_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_killboard_row.add_theme_constant_override("separation", 12)
+	_killboard_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_killboard_row)
+
+	_red_kill_panel = _make_killboard_wing(GameState.Team.RED)
+	_red_kill_panel.name = "RedKillPanel"
+	_killboard_row.add_child(_red_kill_panel)
+
+	_blue_kill_panel = _make_killboard_wing(GameState.Team.BLUE)
+	_blue_kill_panel.name = "BlueKillPanel"
+	_killboard_row.add_child(_blue_kill_panel)
+
+	# --- 2. EVENT RIBBON TICKER (SHIFTED LOWER SO IT NEVER COVERS KILLBOARD) ---
 	_feed_panel = PanelContainer.new()
 	_feed_panel.anchor_left = 0.5
 	_feed_panel.anchor_right = 0.5
 	_feed_panel.anchor_top = 0.0
 	_feed_panel.offset_left = -250
 	_feed_panel.offset_right = 250
-	_feed_panel.offset_top = 86
-	_feed_panel.offset_bottom = 124
+	_feed_panel.offset_top = 112
+	_feed_panel.offset_bottom = 148
 	_feed_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_feed_panel.add_theme_stylebox_override("panel", PaperStyle.make_card_style(GameState.COL_DARK_INK, GameState.COL_PAPER_WHITE, 12, 3, 6))
 	_feed_lbl = Label.new()
@@ -279,15 +347,15 @@ func _build_ui() -> void:
 	_stats_panel.add_child(stats_row)
 	_root.add_child(_stats_panel)
 
-	# --- 4. BOTTOM-CENTER PLAYER HEALTH CARD + FLAG CARRIER BANNER ---
+	# --- 4. BOTTOM-CENTER PLAYER HEALTH CARD + SUPERPOWER PILL + FLAG CARRIER BANNER ---
 	var bot_box := VBoxContainer.new()
 	bot_box.anchor_left = 0.5
 	bot_box.anchor_right = 0.5
 	bot_box.anchor_top = 1.0
 	bot_box.anchor_bottom = 1.0
-	bot_box.offset_left = -155
-	bot_box.offset_right = 155
-	bot_box.offset_top = -104
+	bot_box.offset_left = -170
+	bot_box.offset_right = 170
+	bot_box.offset_top = -168
 	bot_box.offset_bottom = -16
 	bot_box.alignment = BoxContainer.ALIGNMENT_END
 	bot_box.add_theme_constant_override("separation", 6)
@@ -304,8 +372,73 @@ func _build_ui() -> void:
 	_carry_banner.visible = false
 	bot_box.add_child(_carry_banner)
 
+	# Superpower Active Folded-Paper Pill (positioned cleanly right above HP bar)
+	_powerup_banner = PanelContainer.new()
+	_powerup_banner.name = "SuperpowerBanner"
+	_powerup_banner.custom_minimum_size = Vector2(276, 42)
+	_powerup_banner.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_powerup_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var p_sb := PaperStyle.make_card_style(GameState.COL_PAPER_CREAM, GameState.COL_GOLD, 14, 4, 7)
+	p_sb.content_margin_top = 5
+	p_sb.content_margin_bottom = 5
+	p_sb.content_margin_left = 12
+	p_sb.content_margin_right = 12
+	_powerup_banner.add_theme_stylebox_override("panel", p_sb)
+
+	var p_vb := VBoxContainer.new()
+	p_vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	p_vb.add_theme_constant_override("separation", 4)
+	p_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	var p_top := HBoxContainer.new()
+	p_top.alignment = BoxContainer.ALIGNMENT_CENTER
+	p_top.add_theme_constant_override("separation", 7)
+	p_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	_powerup_dot = Panel.new()
+	_powerup_dot.custom_minimum_size = Vector2(12, 12)
+	_powerup_dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_powerup_dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var pd_sb := StyleBoxFlat.new()
+	pd_sb.bg_color = GameState.COL_GOLD
+	pd_sb.border_color = GameState.COL_PAPER_WHITE
+	pd_sb.set_border_width_all(2)
+	pd_sb.set_corner_radius_all(6)
+	_powerup_dot.add_theme_stylebox_override("panel", pd_sb)
+	p_top.add_child(_powerup_dot)
+
+	_powerup_lbl = Label.new()
+	_powerup_lbl.text = "IMMUNITY 5.0s"
+	_powerup_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	PaperStyle.style_label(_powerup_lbl, 14, GameState.COL_DARK_INK, true)
+	p_top.add_child(_powerup_lbl)
+	p_vb.add_child(p_top)
+
+	_powerup_bar_bg = Panel.new()
+	_powerup_bar_bg.custom_minimum_size = Vector2(236, 9)
+	_powerup_bar_bg.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_powerup_bar_bg.clip_contents = true
+	_powerup_bar_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var pbg_sb := StyleBoxFlat.new()
+	pbg_sb.bg_color = Color("#DFD5C3")
+	pbg_sb.set_corner_radius_all(5)
+	_powerup_bar_bg.add_theme_stylebox_override("panel", pbg_sb)
+
+	_powerup_bar_fill = ColorRect.new()
+	_powerup_bar_fill.color = GameState.COL_GOLD
+	_powerup_bar_fill.position = Vector2(1, 1)
+	_powerup_bar_fill.size = Vector2(234, 7)
+	_powerup_bar_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_powerup_bar_bg.add_child(_powerup_bar_fill)
+	p_vb.add_child(_powerup_bar_bg)
+
+	_powerup_banner.add_child(p_vb)
+	_powerup_banner.visible = false
+	bot_box.add_child(_powerup_banner)
+
 	_hp_panel = PanelContainer.new()
-	_hp_panel.custom_minimum_size = Vector2(270, 46)
+	_hp_panel.custom_minimum_size = Vector2(276, 46)
+	_hp_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_hp_panel.add_theme_stylebox_override("panel", PaperStyle.make_card_style(GameState.COL_PAPER_CREAM, GameState.COL_PAPER_WHITE, 14, 4, 7))
 	var hp_row := HBoxContainer.new()
 	hp_row.add_theme_constant_override("separation", 10)
@@ -393,21 +526,22 @@ func _build_ui() -> void:
 	)
 	_touch_layer.add_child(_move_stick)
 
-	# Right Manual Aim & Fire Virtual Joystick (crisp 360-degree manual aim!)
+	# Right Manual Aim & Fire Virtual Joystick (larger 86px lever + angular smoothing!)
 	_aim_stick = PaperJoystick.new()
 	_aim_stick.accent_color = GameState.COL_GOLD
 	_aim_stick.is_aim_stick = true
+	_aim_stick.max_radius = 86.0
 	_aim_stick.follow_thumb = false
-	_aim_stick.manual_drag_threshold_px = 8.0
+	_aim_stick.manual_drag_threshold_px = 10.0
 	_aim_stick.deadzone = 0.06
 	_aim_stick.anchor_left = 1.0
 	_aim_stick.anchor_right = 1.0
 	_aim_stick.anchor_top = 1.0
 	_aim_stick.anchor_bottom = 1.0
-	_aim_stick.offset_left = -304
-	_aim_stick.offset_right = -20
-	_aim_stick.offset_top = -280
-	_aim_stick.offset_bottom = -16
+	_aim_stick.offset_left = -312
+	_aim_stick.offset_right = -18
+	_aim_stick.offset_top = -286
+	_aim_stick.offset_bottom = -14
 	_aim_stick.stick_pressed.connect(func():
 		if is_instance_valid(match_ctrl):
 			match_ctrl.notify_touch_aim_tap()
@@ -420,7 +554,7 @@ func _build_ui() -> void:
 	)
 	_touch_layer.add_child(_aim_stick)
 
-	# Large Tactile Paper-Cut DASH Button (multi-touch safe while holding left move stick!)
+	# Large Tactile Paper-Cut DASH / JUMP! Button (multi-touch safe while holding left move stick!)
 	_dash_btn = Button.new()
 	_dash_btn.text = "DASH"
 	_dash_btn.anchor_left = 1.0
@@ -429,8 +563,8 @@ func _build_ui() -> void:
 	_dash_btn.anchor_bottom = 1.0
 	_dash_btn.offset_left = -144
 	_dash_btn.offset_right = -32
-	_dash_btn.offset_top = -366
-	_dash_btn.offset_bottom = -290
+	_dash_btn.offset_top = -372
+	_dash_btn.offset_bottom = -296
 	PaperStyle.style_button(_dash_btn, GameState.COL_RED_PRIMARY, GameState.COL_PAPER_WHITE, 18, 22)
 	_dash_btn.gui_input.connect(func(ev: InputEvent):
 		if ev is InputEventScreenTouch:
@@ -470,9 +604,149 @@ func _build_ui() -> void:
 		_flag_pointers.append(ptr)
 
 
+func _make_killboard_wing(team: int) -> PanelContainer:
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(278, 28)
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var bg_col := Color("#FCF3EA") if team == GameState.Team.RED else Color("#EEF5FD")
+	var border_col := GameState.COL_RED_PRIMARY if team == GameState.Team.RED else GameState.COL_BLUE_PRIMARY
+	var sb := PaperStyle.make_card_style(bg_col, border_col, 11, 2, 4)
+	sb.shadow_offset = Vector2(0.0, 2.5)
+	sb.content_margin_left = 10
+	sb.content_margin_right = 10
+	sb.content_margin_top = 2
+	sb.content_margin_bottom = 2
+	panel.add_theme_stylebox_override("panel", sb)
+
+	var hb := HBoxContainer.new()
+	hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	hb.add_theme_constant_override("separation", 6)
+	hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(hb)
+
+	if team == GameState.Team.RED:
+		_red_kill_box = hb
+	else:
+		_blue_kill_box = hb
+	return panel
+
+
+func _populate_kill_wing(box: HBoxContainer, entries: Array, team: int) -> void:
+	if not is_instance_valid(box):
+		return
+	for child in box.get_children():
+		child.queue_free()
+
+	var display_entries := entries
+	if display_entries.is_empty():
+		if team == GameState.Team.RED:
+			display_entries = [
+				{"short": "YOU", "kills": 0, "is_player": true},
+				{"short": "Pip", "kills": 0, "is_player": false},
+				{"short": "Bram", "kills": 0, "is_player": false},
+			]
+		else:
+			display_entries = [
+				{"short": "Zed", "kills": 0, "is_player": false},
+				{"short": "Nori", "kills": 0, "is_player": false},
+				{"short": "Tuck", "kills": 0, "is_player": false},
+			]
+
+	var team_accent := GameState.COL_RED_PRIMARY if team == GameState.Team.RED else GameState.COL_BLUE_PRIMARY
+	for idx in range(display_entries.size()):
+		if idx > 0:
+			var dot := Label.new()
+			dot.text = "•"
+			dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			PaperStyle.style_label(dot, 12, GameState.COL_CARDBOARD, false)
+			box.add_child(dot)
+
+		var e: Dictionary = display_entries[idx]
+		var short_name := str(e.get("short", "???"))
+		var kills_val := int(e.get("kills", 0))
+		var is_pl := bool(e.get("is_player", false))
+
+		if is_pl:
+			var pill := PanelContainer.new()
+			pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			var psb := StyleBoxFlat.new()
+			psb.bg_color = GameState.COL_GOLD
+			psb.border_color = GameState.COL_PAPER_WHITE
+			psb.set_border_width_all(1)
+			psb.set_corner_radius_all(7)
+			psb.content_margin_left = 6
+			psb.content_margin_right = 6
+			psb.content_margin_top = 0
+			psb.content_margin_bottom = 0
+			pill.add_theme_stylebox_override("panel", psb)
+
+			var pl_row := HBoxContainer.new()
+			pl_row.add_theme_constant_override("separation", 4)
+			pl_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			var n_lbl := Label.new()
+			n_lbl.text = short_name
+			n_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			PaperStyle.style_label(n_lbl, 12, GameState.COL_DARK_INK, true)
+			n_lbl.remove_theme_color_override("font_shadow_color")
+			var k_lbl := Label.new()
+			k_lbl.text = str(kills_val)
+			k_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			PaperStyle.style_label(k_lbl, 13, GameState.COL_RED_DARK, true)
+			k_lbl.remove_theme_color_override("font_shadow_color")
+			pl_row.add_child(n_lbl)
+			pl_row.add_child(k_lbl)
+			pill.add_child(pl_row)
+			box.add_child(pill)
+		else:
+			var item_row := HBoxContainer.new()
+			item_row.add_theme_constant_override("separation", 4)
+			item_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			var n_lbl := Label.new()
+			n_lbl.text = short_name
+			n_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			PaperStyle.style_label(n_lbl, 12, GameState.COL_DARK_INK, false)
+			n_lbl.remove_theme_color_override("font_shadow_color")
+			var k_lbl := Label.new()
+			k_lbl.text = str(kills_val)
+			k_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			PaperStyle.style_label(k_lbl, 13, team_accent, true)
+			k_lbl.remove_theme_color_override("font_shadow_color")
+			item_row.add_child(n_lbl)
+			item_row.add_child(k_lbl)
+			box.add_child(item_row)
+
+
+func _refresh_killboard_strip(red_entries: Array, blue_entries: Array, animate: bool) -> void:
+	_populate_kill_wing(_red_kill_box, red_entries, GameState.Team.RED)
+	_populate_kill_wing(_blue_kill_box, blue_entries, GameState.Team.BLUE)
+
+	var red_sum := 0
+	for e in red_entries:
+		red_sum += int((e as Dictionary).get("kills", 0))
+	var blue_sum := 0
+	for e in blue_entries:
+		blue_sum += int((e as Dictionary).get("kills", 0))
+
+	if animate:
+		if red_sum > _last_red_kills_sum and is_instance_valid(_red_kill_panel):
+			_pulse_panel(_red_kill_panel)
+		if blue_sum > _last_blue_kills_sum and is_instance_valid(_blue_kill_panel):
+			_pulse_panel(_blue_kill_panel)
+
+	_last_red_kills_sum = red_sum
+	_last_blue_kills_sum = blue_sum
+
+
+func _pulse_panel(panel: Control) -> void:
+	panel.pivot_offset = panel.size * 0.5
+	var tw := create_tween()
+	tw.tween_property(panel, "scale", Vector2(1.06, 1.08), 0.08).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_property(panel, "scale", Vector2.ONE, 0.14).set_trans(Tween.TRANS_SINE)
+
+
 func _make_team_score_card(team: int) -> PanelContainer:
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(215, 60)
+	panel.custom_minimum_size = Vector2(215, 58)
 	panel.add_theme_stylebox_override("panel", PaperStyle.make_card_style(GameState.get_team_color(team), GameState.COL_PAPER_WHITE, 14, 4, 8))
 
 	var row := HBoxContainer.new()
@@ -540,6 +814,71 @@ func _connect_signals() -> void:
 	GameState.match_phase_changed.connect(_on_phase_changed)
 	GameState.player_hud_updated.connect(_on_player_hud_updated)
 	GameState.player_stats_changed.connect(_on_player_stats_changed)
+	GameState.roster_kills_changed.connect(_on_roster_kills_changed)
+	GameState.player_powerup_changed.connect(_on_player_powerup_changed)
+
+
+func _on_roster_kills_changed(red_entries: Array, blue_entries: Array) -> void:
+	_refresh_killboard_strip(red_entries, blue_entries, true)
+
+
+func _on_player_powerup_changed(powerup_id: String, label: String, time_left: float, duration: float, accent: Color) -> void:
+	var is_active := (not powerup_id.is_empty()) and time_left > 0.01
+	var newly_activated := is_active and (powerup_id != _active_powerup_id)
+
+	_active_powerup_id = powerup_id if is_active else ""
+	_powerup_time_left = maxf(0.0, time_left) if is_active else 0.0
+	_powerup_duration = maxf(0.05, duration)
+	_powerup_accent = accent
+
+	if is_instance_valid(_powerup_banner):
+		_powerup_banner.visible = is_active
+		if is_active:
+			_powerup_lbl.text = "%s  %.1fs" % [label, _powerup_time_left]
+			var p_sb := PaperStyle.make_card_style(GameState.COL_PAPER_CREAM, accent, 14, 4, 7)
+			p_sb.content_margin_top = 5
+			p_sb.content_margin_bottom = 5
+			p_sb.content_margin_left = 12
+			p_sb.content_margin_right = 12
+			_powerup_banner.add_theme_stylebox_override("panel", p_sb)
+
+			var pd_sb := StyleBoxFlat.new()
+			pd_sb.bg_color = accent
+			pd_sb.border_color = GameState.COL_PAPER_WHITE
+			pd_sb.set_border_width_all(2)
+			pd_sb.set_corner_radius_all(6)
+			_powerup_dot.add_theme_stylebox_override("panel", pd_sb)
+
+			_powerup_bar_fill.color = accent
+			var pct := clampf(_powerup_time_left / _powerup_duration, 0.0, 1.0)
+			var track_w := maxf(0.0, (_powerup_bar_bg.size.x if _powerup_bar_bg.size.x > 10.0 else 236.0) - 2.0)
+			_powerup_bar_fill.size.x = track_w * pct
+			_powerup_banner.modulate = Color.WHITE
+
+			if newly_activated:
+				_pulse_panel(_powerup_banner)
+
+	_set_dash_jump_style(is_active and powerup_id == "OBSTACLE_JUMP")
+
+
+func _set_dash_jump_style(is_jump: bool) -> void:
+	if not is_instance_valid(_dash_btn) or _is_jump_btn_styled == is_jump:
+		return
+	_is_jump_btn_styled = is_jump
+	if is_jump:
+		_dash_btn.text = "JUMP!"
+		var mint_col := Color("#2FB882")
+		PaperStyle.style_button(_dash_btn, mint_col, GameState.COL_PAPER_WHITE, 19, 22)
+		# Golden cardstock border highlight so mobile players instantly spot Obstacle Jump!
+		for state_name in ["normal", "hover", "pressed"]:
+			var sb := (_dash_btn.get_theme_stylebox(state_name) as StyleBoxFlat).duplicate() as StyleBoxFlat
+			sb.border_color = GameState.COL_GOLD
+			sb.set_border_width_all(5)
+			_dash_btn.add_theme_stylebox_override(state_name, sb)
+		_pulse_panel(_dash_btn)
+	else:
+		_dash_btn.text = "DASH"
+		PaperStyle.style_button(_dash_btn, GameState.COL_RED_PRIMARY, GameState.COL_PAPER_WHITE, 18, 22)
 
 
 func _on_player_stats_changed(kills: int, captures: int) -> void:
@@ -563,6 +902,11 @@ func _on_phase_changed(p: int) -> void:
 		_hp_flash_timer = 0.0
 		_damage_flash_frame.modulate.a = 0.0
 		_reticle_overlay.update_reticle(false, Vector2.ZERO, false, 0.0)
+		_active_powerup_id = ""
+		_powerup_time_left = 0.0
+		if is_instance_valid(_powerup_banner):
+			_powerup_banner.visible = false
+		_set_dash_jump_style(false)
 
 
 func _on_score_changed(red_s: int, blue_s: int) -> void:
@@ -658,6 +1002,14 @@ func _process(delta: float) -> void:
 		if _feed_timer <= 0.0:
 			_feed_panel.visible = false
 
+	# Gentle pulse on superpower pill during final 1.5s countdown
+	if is_instance_valid(_powerup_banner) and _powerup_banner.visible:
+		if _powerup_time_left > 0.0 and _powerup_time_left < 1.5:
+			var warn_p := 0.86 + 0.14 * sin(_hud_anim_time * 14.0)
+			_powerup_banner.modulate = Color(1.0, 1.0, 1.0, warn_p)
+		else:
+			_powerup_banner.modulate = Color.WHITE
+
 	# Animate HP damage flash, trailing damage chunk, and low-HP warning pulse
 	if _hp_flash_timer > 0.0:
 		_hp_flash_timer = maxf(0.0, _hp_flash_timer - delta)
@@ -686,24 +1038,27 @@ func _process(delta: float) -> void:
 	var cam := match_ctrl.camera_rig.camera
 	var vp_size := get_viewport().get_visible_rect().size
 
-	# Update Target Lock-On Reticle & Right Aim Stick visual feedback
+	# Update Target Reticle & Right Aim Stick visual feedback (reflects pure manual ray on-target!)
 	var locked_t := match_ctrl.get_aim_target()
 	var preview_t := match_ctrl.get_preview_target()
-	_aim_stick.set_aim_feedback(locked_t != null, preview_t != null)
+	var manual_hit_raw: Variant = match_ctrl.get("_manual_aim_hit_enemy")
+	var manual_hit: Fighter = manual_hit_raw as Fighter if (manual_hit_raw is Fighter and is_instance_valid(manual_hit_raw) and (manual_hit_raw as Fighter).is_alive) else null
+	var on_target: Fighter = locked_t if locked_t != null else manual_hit
+	_aim_stick.set_aim_feedback(on_target != null, preview_t != null)
 
-	var reticle_target: Fighter = locked_t if locked_t != null else (preview_t if GameState.show_touch_controls else null)
+	var reticle_target: Fighter = on_target if on_target != null else (preview_t if GameState.show_touch_controls else null)
 	if is_instance_valid(reticle_target) and cam != null:
 		var world_p := reticle_target.global_position + Vector3(0.0, 0.95, 0.0)
 		if not cam.is_position_behind(world_p):
 			var sp := cam.unproject_position(world_p)
-			_reticle_overlay.update_reticle(true, sp, locked_t != null, _hud_anim_time)
+			_reticle_overlay.update_reticle(true, sp, on_target != null, _hud_anim_time)
 		else:
 			_reticle_overlay.update_reticle(false, Vector2.ZERO, false, _hud_anim_time)
 	else:
 		_reticle_overlay.update_reticle(false, Vector2.ZERO, false, _hud_anim_time)
 
 	# Update clean edge-clamped offscreen flag indicators!
-	var pad := Vector2(68.0, 92.0)
+	var pad := Vector2(68.0, 116.0)
 	for i in range(2):
 		var fl := match_ctrl.get_flag(i)
 		var ptr := _flag_pointers[i]
@@ -712,16 +1067,16 @@ func _process(delta: float) -> void:
 			continue
 		var sp := cam.unproject_position(fl.global_position + Vector3(0.0, 1.8, 0.0))
 		var behind := cam.is_position_behind(fl.global_position + Vector3(0.0, 1.8, 0.0))
-		var on_screen := (not behind) and sp.x >= 40.0 and sp.x <= vp_size.x - 40.0 and sp.y >= 80.0 and sp.y <= vp_size.y - 40.0
+		var on_screen := (not behind) and sp.x >= 40.0 and sp.x <= vp_size.x - 40.0 and sp.y >= 112.0 and sp.y <= vp_size.y - 40.0
 		if on_screen:
 			ptr.visible = false
 		else:
 			ptr.visible = true
 			if behind:
 				sp = vp_size - sp
-			var max_y := vp_size.y - (376.0 if GameState.show_touch_controls else 95.0)
+			var max_y := vp_size.y - (420.0 if GameState.show_touch_controls else 95.0)
 			var clamped := Vector2(
 				clampf(sp.x, pad.x, vp_size.x - pad.x - ptr.size.x),
-				clampf(sp.y, 92.0, maxf(120.0, max_y))
+				clampf(sp.y, 116.0, maxf(130.0, max_y))
 			)
 			ptr.position = clamped

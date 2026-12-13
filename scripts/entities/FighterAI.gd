@@ -174,6 +174,12 @@ func _choose_objective(own_flag: FlagEntity, enemy_flag: FlagEntity, home_base: 
 		if fighter.role != GameState.Role.STRIKER or d_own < 12.0:
 			return own_flag.global_position
 
+	# Priority 2.5: Opportunistically detour to grab a nearby map superpower within 5.5m!
+	if fighter.active_powerup == -1 and match_ctrl.powerup_manager != null:
+		var near_pu: PowerupPickup = match_ctrl.powerup_manager.get_nearest_pickup(fighter.global_position, 5.5)
+		if is_instance_valid(near_pu):
+			return near_pu.global_position
+
 	# Priority 3: Intercept enemy carrying our flag!
 	if own_flag.state == FlagEntity.State.CARRIED and is_instance_valid(own_flag.carrier):
 		if fighter.role == GameState.Role.DEFENDER or fighter.role == GameState.Role.SUPPORT:

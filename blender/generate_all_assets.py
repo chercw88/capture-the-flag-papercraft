@@ -297,6 +297,14 @@ def build_flag_base(mats):
         add_box(bm, size=(0.34, 0.30, 0.26), center=(mx, -1.25, 0.98))
     parts.append(create_mesh_object("FB_Wall", bm, mats["mat_team_secondary"], col, bevel_width=0.014))
 
+    # Central folded paper shield emblem on rear battlement
+    bm = bmesh.new()
+    add_prism(bm, segments=6, radius1=0.34, radius2=0.30, depth=0.08, center=(0, -1.09, 0.56), rot=(math.pi * 0.5, 0, 0))
+    parts.append(create_mesh_object("FB_CrestRim", bm, mats["mat_paper_white"], col, bevel_width=0.006))
+    bm = bmesh.new()
+    add_prism(bm, segments=6, radius1=0.24, radius2=0.20, depth=0.08, center=(0, -1.05, 0.56), rot=(math.pi * 0.5, 0, 0))
+    parts.append(create_mesh_object("FB_CrestCore", bm, mats["mat_gold"], col, bevel_width=0.006))
+
     # Masking tape tabs securing the base
     bm = bmesh.new()
     add_box(bm, size=(0.75, 0.24, 0.04), center=(-1.85, 0.72, 0.08), rot=(0, 0, -0.55))
@@ -706,9 +714,298 @@ def build_diorama_tray(mats):
             )
     parts.append(create_mesh_object("DT_Brads", bm, mats["mat_gold"], col, bevel_width=0.02))
 
+    # Hand-applied masking tape reinforcement strips near tray outer corners & midpoints
+    bm = bmesh.new()
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            add_box(
+                bm,
+                size=(2.4, 0.55, 0.08),
+                center=(sx * (half_w - 2.6), sy * (half_d + rim_t * 0.5), 0.37),
+                rot=(0, 0, sx * sy * 0.14),
+            )
+            add_box(
+                bm,
+                size=(0.55, 2.2, 0.08),
+                center=(sx * (half_w + rim_t * 0.5), sy * (half_d - 2.4), 0.37),
+                rot=(0, 0, -sx * sy * 0.12),
+            )
+    parts.append(create_mesh_object("DT_CornerTape", bm, mats["mat_tape"], col))
+
     tray = join_objects(parts, "DioramaTray")
     export_collection_to_glb(col, os.path.join(MODELS_DIR, "diorama_tray.glb"))
     return tray
+
+
+# ---------------------------------------------------------------------------
+# 12. GIANT HEXAGONAL YELLOW WOODEN CRAFT PENCIL (Tabletop Studio Scale Prop!)
+# ---------------------------------------------------------------------------
+def build_craft_pencil(mats):
+    col = make_collection("Asset_CraftPencil")
+    parts = []
+
+    # Rotated so local +Z aligns along +X and flat hex side sits flush on Z=0
+    rot_x = (math.pi * 0.5, 0.0, math.pi * 0.5)
+    r_hex = 0.64
+    cz = r_hex * math.cos(math.pi / 6.0)  # ~0.554m so flat hex face rests on craft desk
+
+    # Hexagonal yellow lacquered pencil shaft
+    bm = bmesh.new()
+    add_prism(bm, segments=6, radius1=r_hex, radius2=r_hex, depth=9.4, center=(0.2, 0.0, cz), rot=rot_x)
+    parts.append(create_mesh_object("PN_Shaft", bm, mats["mat_pencil_yellow"], col, bevel_width=0.018))
+
+    # Crimped metallic brass ferrule + 3 raised crimp rings
+    bm = bmesh.new()
+    add_prism(bm, segments=12, radius1=0.635, radius2=0.635, depth=1.55, center=(-5.25, 0.0, cz), rot=rot_x)
+    for cx_ring in (-5.78, -5.25, -4.72):
+        add_prism(bm, segments=12, radius1=0.675, radius2=0.675, depth=0.11, center=(cx_ring, 0.0, cz), rot=rot_x)
+    parts.append(create_mesh_object("PN_Ferrule", bm, mats["mat_pencil_ferrule"], col, bevel_width=0.008))
+
+    # Twin dark-ink painted band stripes on the brass ferrule
+    bm = bmesh.new()
+    for cx_stripe in (-5.52, -4.98):
+        add_prism(bm, segments=12, radius1=0.652, radius2=0.652, depth=0.10, center=(cx_stripe, 0.0, cz), rot=rot_x)
+    parts.append(create_mesh_object("PN_FerruleBands", bm, mats["mat_dark_ink"], col))
+
+    # Pink rubber eraser cap (faceted cylindrical stub + beveled rounded dome end)
+    bm = bmesh.new()
+    add_prism(bm, segments=10, radius1=0.585, radius2=0.585, depth=1.18, center=(-6.58, 0.0, cz), rot=rot_x)
+    add_prism(bm, segments=10, radius1=0.44, radius2=0.585, depth=0.26, center=(-7.28, 0.0, cz), rot=rot_x)
+    parts.append(create_mesh_object("PN_Eraser", bm, mats["mat_pencil_pink"], col, bevel_width=0.018))
+
+    # Sharpened cedar wood cone tapering cleanly from hex shaft to graphite tip
+    bm = bmesh.new()
+    add_prism(bm, segments=6, radius1=0.63, radius2=0.20, depth=1.95, center=(5.85, 0.0, cz), rot=rot_x)
+    parts.append(create_mesh_object("PN_WoodCone", bm, mats["mat_pencil_wood"], col, bevel_width=0.010))
+
+    # Dark graphite lead tip
+    bm = bmesh.new()
+    add_prism(bm, segments=6, radius1=0.20, radius2=0.025, depth=0.88, center=(7.24, 0.0, cz), rot=rot_x)
+    parts.append(create_mesh_object("PN_LeadTip", bm, mats["mat_dark_ink"], col))
+
+    pencil = join_objects(parts, "CraftPencil")
+    export_collection_to_glb(col, os.path.join(MODELS_DIR, "prop_craft_pencil.glb"))
+    return pencil
+
+
+# ---------------------------------------------------------------------------
+# 13. GIANT MASKING TAPE ROLL (Hollow Core + Peeled Loose Tape Tail!)
+# ---------------------------------------------------------------------------
+def _add_hollow_ring(bm, segments: int, r_inner: float, r_outer: float, z_bot: float, z_top: float):
+    inner_bot = []
+    inner_top = []
+    outer_bot = []
+    outer_top = []
+    for i in range(segments):
+        a = 2.0 * math.pi * i / segments
+        ca, sa = math.cos(a), math.sin(a)
+        inner_bot.append(bm.verts.new((ca * r_inner, sa * r_inner, z_bot)))
+        inner_top.append(bm.verts.new((ca * r_inner, sa * r_inner, z_top)))
+        outer_bot.append(bm.verts.new((ca * r_outer, sa * r_outer, z_bot)))
+        outer_top.append(bm.verts.new((ca * r_outer, sa * r_outer, z_top)))
+    bm.verts.ensure_lookup_table()
+    for i in range(segments):
+        j = (i + 1) % segments
+        # Outer cylindrical wall
+        bm.faces.new((outer_bot[i], outer_bot[j], outer_top[j], outer_top[i]))
+        # Inner hollow wall
+        bm.faces.new((inner_bot[j], inner_bot[i], inner_top[i], inner_top[j]))
+        # Top ring cap
+        bm.faces.new((inner_top[i], outer_top[i], outer_top[j], inner_top[j]))
+        # Bottom ring cap
+        bm.faces.new((inner_bot[j], outer_bot[j], outer_bot[i], inner_bot[i]))
+
+
+def build_tape_roll(mats):
+    col = make_collection("Asset_TapeRoll")
+    parts = []
+
+    segs = 20
+    # Inner corrugated kraft cardboard tube core
+    bm = bmesh.new()
+    _add_hollow_ring(bm, segs, r_inner=1.74, r_outer=1.96, z_bot=0.0, z_top=1.82)
+    parts.append(create_mesh_object("TR_CardboardCore", bm, mats["mat_cardboard_dark"], col, bevel_width=0.015))
+
+    # Crisp white paper inner brand-label liner inside the hollow cardboard ring
+    bm = bmesh.new()
+    _add_hollow_ring(bm, segs, r_inner=1.71, r_outer=1.745, z_bot=0.34, z_top=1.48)
+    parts.append(create_mesh_object("TR_InnerLabel", bm, mats["mat_paper_white"], col))
+
+    # Main creamy masking tape roll body
+    bm = bmesh.new()
+    _add_hollow_ring(bm, segs, r_inner=1.96, r_outer=2.76, z_bot=0.02, z_top=1.80)
+    # Playful peeled-out loose masking tape tab sticking off the tangent edge!
+    add_box(bm, size=(1.55, 0.08, 1.72), center=(2.95, 1.05, 0.91), rot=(0.0, 0.0, 0.52))
+    add_box(bm, size=(0.75, 0.07, 1.72), center=(3.78, 1.38, 0.91), rot=(0.0, 0.0, 0.16))
+    parts.append(create_mesh_object("TR_TapeBody", bm, mats["mat_tape"], col, bevel_width=0.014))
+
+    # Subtle layered cream paper ring step on top edge of tape roll
+    bm = bmesh.new()
+    _add_hollow_ring(bm, segs, r_inner=2.16, r_outer=2.56, z_bot=1.80, z_top=1.84)
+    parts.append(create_mesh_object("TR_TopLayer", bm, mats["mat_paper_cream"], col))
+
+    roll = join_objects(parts, "TapeRoll")
+    export_collection_to_glb(col, os.path.join(MODELS_DIR, "prop_tape_roll.glb"))
+    return roll
+
+
+# ---------------------------------------------------------------------------
+# 14. FESTIVE PAPER BUNTING BANNER (Curved Twine + Coral/Cobalt/Gold/Cream Pennants)
+# ---------------------------------------------------------------------------
+def build_bunting_banner(mats):
+    col = make_collection("Asset_BuntingBanner")
+    parts = []
+
+    half_span = 4.6
+    post_h = 3.35
+
+    # Twin slim craft dowel posts framing the bunting garland
+    bm = bmesh.new()
+    for sx in (-half_span, half_span):
+        add_prism(bm, segments=6, radius1=0.09, radius2=0.075, depth=post_h, center=(sx, 0.0, post_h * 0.5))
+    parts.append(create_mesh_object("BN_Posts", bm, mats["mat_wood_dowel"], col, bevel_width=0.006))
+
+    # Golden brass brad finials capping both dowel posts
+    bm = bmesh.new()
+    for sx in (-half_span, half_span):
+        add_icosphere(bm, subdivisions=1, radius=0.14, center=(sx, 0.0, post_h + 0.07))
+    parts.append(create_mesh_object("BN_Finials", bm, mats["mat_gold"], col))
+
+    # Small masking tape base tabs holding posts to the diorama tray edge
+    bm = bmesh.new()
+    for sx in (-half_span, half_span):
+        add_box(bm, size=(0.56, 0.22, 0.04), center=(sx, 0.0, 0.04), rot=(0, 0, 0.45))
+        add_box(bm, size=(0.56, 0.22, 0.04), center=(sx, 0.0, 0.05), rot=(0, 0, -0.45))
+    parts.append(create_mesh_object("BN_PostTape", bm, mats["mat_tape"], col))
+
+    # Catenary twine string sagging gracefully between posts
+    def catenary_z(t: float) -> float:
+        u = 2.0 * t - 1.0  # -1..1
+        return 3.16 - 0.94 * (1.0 - u * u)
+
+    n_segs = 14
+    bm = bmesh.new()
+    for i in range(n_segs):
+        t0 = i / n_segs
+        t1 = (i + 1) / n_segs
+        x0 = -half_span + t0 * (2.0 * half_span)
+        x1 = -half_span + t1 * (2.0 * half_span)
+        z0 = catenary_z(t0)
+        z1 = catenary_z(t1)
+        mx = 0.5 * (x0 + x1)
+        mz = 0.5 * (z0 + z1)
+        seg_len = math.hypot(x1 - x0, z1 - z0) + 0.04
+        slope_ang = math.atan2(z1 - z0, x1 - x0)
+        # Prism along Z rotated into XZ plane along segment direction
+        add_prism(
+            bm,
+            segments=5,
+            radius1=0.032,
+            radius2=0.032,
+            depth=seg_len,
+            center=(mx, 0.0, mz),
+            rot=(0.0, math.pi * 0.5 - slope_ang, 0.0),
+        )
+    parts.append(create_mesh_object("BN_Twine", bm, mats["mat_bunting_string"], col))
+
+    # 9 festive triangular die-cut paper pennant flags hanging along the curve!
+    pennant_mats = [
+        mats["mat_bunting_coral"],
+        mats["mat_paper_cream"],
+        mats["mat_bunting_cobalt"],
+        mats["mat_gold"],
+        mats["mat_bunting_coral"],
+        mats["mat_paper_cream"],
+        mats["mat_bunting_cobalt"],
+        mats["mat_gold"],
+        mats["mat_bunting_coral"],
+    ]
+    n_flags = len(pennant_mats)
+    seam_bm = bmesh.new()
+    for idx in range(n_flags):
+        t = 0.09 + 0.82 * (idx / (n_flags - 1))
+        fx = -half_span + t * (2.0 * half_span)
+        fz = catenary_z(t)
+        # Tangent slope along curve
+        dt = 0.01
+        dz_dx = (catenary_z(min(1.0, t + dt)) - catenary_z(max(0.0, t - dt))) / (2.0 * dt * 2.0 * half_span)
+        tilt_y = -math.atan(dz_dx) * 0.85
+        flutter_x = 0.14 if (idx % 2 == 0) else -0.14
+
+        # Build crisp 3D triangular folded pennant prism (front & back faces + thin cardstock edge)
+        bm = bmesh.new()
+        w_half = 0.38
+        drop = 0.78
+        thick = 0.022
+        v_fl = bm.verts.new((-w_half, thick, 0.0))
+        v_fr = bm.verts.new((w_half, thick, 0.0))
+        v_fb = bm.verts.new((0.0, thick * 0.6, -drop))
+        v_bl = bm.verts.new((-w_half, -thick, 0.0))
+        v_br = bm.verts.new((w_half, -thick, 0.0))
+        v_bb = bm.verts.new((0.0, -thick * 0.6, -drop))
+        bm.faces.new((v_fl, v_fb, v_fr))
+        bm.faces.new((v_br, v_bb, v_bl))
+        bm.faces.new((v_fl, v_fr, v_br, v_bl))
+        bm.faces.new((v_fr, v_fb, v_bb, v_br))
+        bm.faces.new((v_fb, v_fl, v_bl, v_bb))
+
+        xf = Matrix.Translation((fx, 0.0, fz - 0.02)) @ Euler((flutter_x, tilt_y, 0.0), 'XYZ').to_matrix().to_4x4()
+        bmesh.ops.transform(bm, matrix=xf, verts=bm.verts)
+        parts.append(create_mesh_object(f"BN_Flag_{idx}", bm, pennant_mats[idx], col))
+
+        # Crisp white top fold seam where each flag folds over the string
+        add_box(seam_bm, size=(0.78, 0.075, 0.085), center=(fx, 0.0, fz), rot=(flutter_x, tilt_y, 0.0))
+
+    parts.append(create_mesh_object("BN_Seams", seam_bm, mats["mat_paper_white"], col))
+
+    bunting = join_objects(parts, "BuntingBanner")
+    export_collection_to_glb(col, os.path.join(MODELS_DIR, "prop_bunting_banner.glb"))
+    return bunting
+
+
+# ---------------------------------------------------------------------------
+# 15. FACETED ORIGAMI 3D POWER-UP STAR (Uses mat_gold + mat_paper_white!)
+# ---------------------------------------------------------------------------
+def build_powerup_star(mats):
+    col = make_collection("Asset_PowerupStar")
+    parts = []
+
+    # Crisp 3D 5-pointed origami star crystal standing upright in XZ plane, centered at origin!
+    bm = bmesh.new()
+    r_outer = 0.56
+    r_inner = 0.25
+    depth_y = 0.23
+    v_front = bm.verts.new((0.0, depth_y, 0.0))
+    v_back = bm.verts.new((0.0, -depth_y, 0.0))
+    ring = []
+    for k in range(10):
+        ang = math.pi * 0.5 + k * (2.0 * math.pi / 10.0)
+        rad = r_outer if (k % 2 == 0) else r_inner
+        ring.append(bm.verts.new((math.cos(ang) * rad, 0.0, math.sin(ang) * rad)))
+    bm.verts.ensure_lookup_table()
+    for k in range(10):
+        nk = (k + 1) % 10
+        bm.faces.new((v_front, ring[k], ring[nk]))
+        bm.faces.new((v_back, ring[nk], ring[k]))
+    parts.append(create_mesh_object("PU_StarCore", bm, mats["mat_gold"], col, bevel_width=0.010))
+
+    # Die-cut white origami accent halo ring + miniature inner paper diamond bosses
+    bm = bmesh.new()
+    # Thin tilted faceted origami orbit ring around the star
+    n_ring = 10
+    r_halo_in = 0.62
+    r_halo_out = 0.70
+    ring_xf = Euler((0.36, 0.24, 0.0), 'XYZ').to_matrix().to_4x4()
+    _add_hollow_ring(bm, n_ring, r_inner=r_halo_in, r_outer=r_halo_out, z_bot=-0.032, z_top=0.032)
+    bmesh.ops.transform(bm, matrix=ring_xf, verts=bm.verts)
+    # Crisp white paper center diamond gems on front & back apexes
+    add_icosphere(bm, subdivisions=1, radius=0.11, scale=(1.0, 0.55, 1.0), center=(0.0, depth_y * 0.92, 0.0))
+    add_icosphere(bm, subdivisions=1, radius=0.11, scale=(1.0, 0.55, 1.0), center=(0.0, -depth_y * 0.92, 0.0))
+    parts.append(create_mesh_object("PU_WhiteHalo", bm, mats["mat_paper_white"], col, bevel_width=0.005))
+
+    star = join_objects(parts, "PowerupStar")
+    export_collection_to_glb(col, os.path.join(MODELS_DIR, "prop_powerup_star.glb"))
+    return star
 
 
 def main():
@@ -729,6 +1026,10 @@ def main():
         (build_paper_bush, (40, 0, 0)),
         (build_fence_section, (45, 0, 0)),
         (build_diorama_tray, (0, -24, 0)),
+        (build_craft_pencil, (18, 12, 0)),
+        (build_tape_roll, (34, 12, 0)),
+        (build_bunting_banner, (48, 12, 0)),
+        (build_powerup_star, (5, 10, 1.0)),
     ]
 
     for fn, showcase_pos in builders:

@@ -41,35 +41,52 @@ void fragment() {
 	vec3 grain_tex = texture(paper_albedo_tex, p_uv).rgb;
 	vec3 col = base_color.rgb * mix(vec3(1.0), grain_tex * 1.06, grain_strength);
 
-	// Subtle height-based paper fold shading (richer shadow creases so every origami facet pops!)
+	// Rich warm-sunlit vs cool-sky-shadow origami facet & crease tinting
+	vec3 key_sun_dir = normalize(vec3(0.42, 0.78, 0.46));
+	float sun_hemi = clamp(dot(v_world_nrm, key_sun_dir) * 0.5 + 0.5, 0.0, 1.0);
 	float up_factor = clamp(v_world_nrm.y * 0.5 + 0.5, 0.0, 1.0);
-	col *= mix(0.80, 1.02, up_factor);
+	float shade_mix = mix(up_factor, sun_hemi, 0.55);
+	vec3 cool_shadow_tint = vec3(0.75, 0.80, 0.89);
+	vec3 warm_sun_tint = vec3(1.03, 1.01, 0.96);
+	col *= mix(cool_shadow_tint, warm_sun_tint, shade_mix);
 
-	// Signature die-cut white cardstock rim sheen at grazing angles!
+	// Signature die-cut white cardstock rim sheen at grazing angles (stronger on sunlit ridges)
 	float ndotv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
-	float rim = pow(1.0 - ndotv, 3.2) * paper_rim_strength;
-	col = mix(col, edge_paper_color.rgb, clamp(rim, 0.0, 0.30));
+	float rim = pow(1.0 - ndotv, 2.9) * paper_rim_strength * mix(0.65, 1.15, shade_mix);
+	col = mix(col, edge_paper_color.rgb, clamp(rim, 0.0, 0.32));
 
-	// Localized glossy enemy paint speckles when a trooper takes paintball hits (preserves team identity!)
+	// Localized glossy wet acrylic enemy paint speckles (flattens paper grain underneath for real wet sheen!)
 	float rough = roughness_val;
+	float spec = mix(0.30, 0.74, 1.0 - rough);
+	vec3 paper_nrm = texture(paper_normal_tex, p_uv).rgb;
+	float nrm_depth = normal_strength;
+
 	if (paint_stain_amount > 0.01) {
 		float s1 = sin(v_world_pos.x * 11.5 + v_world_pos.y * 13.2) * cos(v_world_pos.z * 12.1 - v_world_pos.y * 9.7);
 		float s2 = sin(v_world_pos.x * 19.3 - v_world_pos.z * 17.8) * 0.35;
 		float spots = clamp((s1 + s2) * 0.5 + 0.5, 0.0, 1.0);
 		float thresh = 0.88 - paint_stain_amount * 0.28;
-		float mask = smoothstep(thresh, thresh + 0.06, spots);
-		col = mix(col, paint_stain_color.rgb, mask * 0.86);
-		rough = mix(rough, 0.14, mask * 0.88);
+		float mask = smoothstep(thresh, thresh + 0.055, spots);
+		float wet_rim = smoothstep(thresh, thresh + 0.025, spots) * (1.0 - smoothstep(thresh + 0.04, thresh + 0.085, spots));
+		vec3 wet_col = paint_stain_color.rgb * (1.0 - wet_rim * 0.16);
+		// Subtle wet specular catch on paint domes
+		float wet_glint = pow(clamp(sun_hemi * (0.4 + 0.6 * ndotv), 0.0, 1.0), 4.0) * 0.16;
+		wet_col += vec3(1.0, 0.98, 0.94) * wet_glint;
+		col = mix(col, wet_col, mask * 0.88);
+		rough = mix(rough, 0.10, mask * 0.92);
+		spec = mix(spec, 0.88, mask * 0.90);
+		paper_nrm = mix(paper_nrm, vec3(0.5, 0.5, 1.0), mask * 0.85);
+		nrm_depth = mix(nrm_depth, normal_strength * 0.18, mask * 0.85);
 	}
 
-	// Tactile bright white flash on fresh impact
+	// Tactile bright warm flash on fresh impact
 	col = mix(col, vec3(1.0, 0.98, 0.92), clamp(hit_flash, 0.0, 0.85));
 
 	ALBEDO = col;
 	ROUGHNESS = rough;
 	METALLIC = metallic_val;
-	SPECULAR = mix(0.32, 0.72, 1.0 - rough);
-	NORMAL_MAP = texture(paper_normal_tex, p_uv).rgb;
-	NORMAL_MAP_DEPTH = normal_strength;
+	SPECULAR = spec;
+	NORMAL_MAP = paper_nrm;
+	NORMAL_MAP_DEPTH = nrm_depth;
 	EMISSION = vec3(1.0, 0.96, 0.86) * hit_flash * 0.35;
 }

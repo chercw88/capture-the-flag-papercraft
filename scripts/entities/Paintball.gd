@@ -8,7 +8,7 @@ const SPEED: float = 22.5
 const INITIAL_UP_VEL: float = 0.55
 const GRAVITY: float = 2.31
 const BALL_RADIUS: float = 0.16
-const FIGHTER_HIT_RADIUS: float = 0.68  # 0.50m fighter body + 0.18m paintball envelope
+const FIGHTER_HIT_RADIUS: float = 0.78  # 0.50m fighter body + 0.28m crisp manual-aim paintball envelope
 const FLOOR_IMPACT_Y: float = 0.14
 
 var team: int = GameState.Team.RED
@@ -33,11 +33,13 @@ func setup(
 	p_team: int,
 	p_shooter: Node3D,
 	splat_mgr: SplatManager,
-	visual_start_pos: Vector3 = Vector3.INF
+	visual_start_pos: Vector3 = Vector3.INF,
+	p_damage: float = 20.0
 ) -> void:
 	team = p_team
 	shooter = p_shooter
 	_splat_mgr = splat_mgr
+	damage = p_damage
 	position = start_pos
 	_prev_phys_pos = start_pos
 	_curr_phys_pos = start_pos
@@ -165,13 +167,13 @@ func _physics_process(delta: float) -> void:
 				t = clampf(to_f_xz.dot(seg_xz) / seg_len_sq, 0.0, 1.0)
 
 			var p_at_t := prev_pos.lerp(seg_end, t)
-			if p_at_t.y < -0.05 or p_at_t.y > 1.65:
+			if p_at_t.y < f_pos.y - 0.12 or p_at_t.y > f_pos.y + 1.65:
 				continue
 
 			var horiz_d := Vector2(p_at_t.x - f_pos.x, p_at_t.z - f_pos.z).length()
 			if horiz_d <= FIGHTER_HIT_RADIUS and t < best_t:
 				# Ensure no cover wall sits between projectile point and enemy torso
-				var torso_pt := Vector3(f_pos.x, clampf(p_at_t.y, 0.35, 1.30), f_pos.z)
+				var torso_pt := Vector3(f_pos.x, clampf(p_at_t.y, f_pos.y + 0.35, f_pos.y + 1.30), f_pos.z)
 				var blocked := false
 				if p_at_t.distance_squared_to(torso_pt) > 0.0004:
 					var los_q := PhysicsRayQueryParameters3D.create(p_at_t, torso_pt)
