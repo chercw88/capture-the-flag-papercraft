@@ -21,7 +21,7 @@ const ASSIST_CONE_DEG: float = 42.0
 const ASSIST_CLOSE_CONE_DEG: float = 56.0
 const ASSIST_STICKY_CONE_DEG: float = 48.0
 const ASSIST_FULL_SNAP_DEG: float = 28.0
-const PAINTBALL_SPEED: float = 26.5
+const PAINTBALL_SPEED: float = 22.5
 const LEAD_STRENGTH: float = 0.90
 const TAP_FIRE_BUFFER: float = 0.30
 

@@ -6,19 +6,19 @@ extends CharacterBody3D
 ## gun recoil, paper-fold dash), render-rate physics interpolation, responsive wall sliding,
 ## dynamic wet enemy paint stains, and crisp overhead/HUD health feedback.
 
-const BASE_MOVE_SPEED: float = 8.4
+const BASE_MOVE_SPEED: float = 7.14
 const FLAG_CARRY_SPEED_MULT: float = 0.87
-const DASH_SPEED: float = 19.8
-const DASH_DURATION: float = 0.22
-const DASH_COOLDOWN: float = 2.0
-const FIRE_COOLDOWN: float = 0.23
+const DASH_SPEED: float = 16.83
+const DASH_DURATION: float = 0.26
+const DASH_COOLDOWN: float = 2.35
+const FIRE_COOLDOWN: float = 0.27
 const MAX_HP: float = 100.0
 const RESPAWN_TIME: float = 3.5
 const SPAWN_SHIELD_TIME: float = 1.2
 
-const ACCEL_RATE: float = 17.5
-const TURN_RATE: float = 22.0
-const DECEL_RATE: float = 15.0
+const ACCEL_RATE: float = 14.9
+const TURN_RATE: float = 18.7
+const DECEL_RATE: float = 12.8
 
 var team: int = GameState.Team.RED
 var role: int = GameState.Role.STRIKER
@@ -520,7 +520,7 @@ func _animate_papercraft_rig(dt: float) -> void:
 	_move_blend = lerpf(_move_blend, spd_ratio, 1.0 - exp(-12.0 * dt))
 	_dash_blend = lerpf(_dash_blend, 1.0 if _dash_time > 0.0 else 0.0, 1.0 - exp(-18.0 * dt))
 
-	var phase_speed := lerpf(2.4, 13.5, _move_blend) * lerpf(1.0, 1.75, _dash_blend)
+	var phase_speed := lerpf(2.1, 11.5, _move_blend) * lerpf(1.0, 1.70, _dash_blend)
 	_walk_phase += dt * phase_speed
 
 	var hop_amp := lerpf(0.022, 0.155, _move_blend)

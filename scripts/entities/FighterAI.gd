@@ -136,7 +136,7 @@ func tick_ai(delta: float) -> void:
 
 			# Smart paper-fold dash when low HP or escaping with enemy flag!
 			if (fighter.carried_flag != null and dist < 6.5) or (fighter.hp <= 40.0 and dist < 8.0):
-				if randf() < delta * 1.4:
+				if randf() < delta * 1.18:
 					fighter.wants_dash = true
 		else:
 			fighter.wants_fire = false
