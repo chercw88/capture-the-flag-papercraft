@@ -1,0 +1,2 @@
+# Ignore Blender source files and Python scripts during Godot resource import
+# (Exported GLB assets live in res://assets/models/)
