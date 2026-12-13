@@ -1,0 +1,23 @@
+{
+  "name": "Capture the Flag — Paper-Craft 3v3",
+  "short_name": "Capture Flag",
+  "description": "Sunlit tabletop 3v3 Paper-Craft Paintball Capture the Flag powered by Three.js + Blender 4.0.",
+  "start_url": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#6B4930",
+  "theme_color": "#E84A43",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    }
+  ]
+}

@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Capture the Flag" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#E84A43" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="./icon-192.png" />
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+  <title>Capture the Flag — 3v3 Paper-Craft Paintball</title>
+  <style>
+    @font-face {
+      font-family: 'Fredoka';
+      src: url('./assets/fonts/Fredoka.ttf') format('truetype');
+      font-weight: 400 700;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Nunito';
+      src: url('./assets/fonts/Nunito.ttf') format('truetype');
+      font-weight: 400 900;
+      font-display: swap;
+    }
+  </style>
+  <script>
+    // Clear legacy Godot ServiceWorker & CacheStorage so mobile phones always load v7 Three.js + Blender cleanly!
+    (function () {
+      var BUILD_VER = 'ctf-v7-threejs-20261213';
+      try {
+        if (localStorage.getItem('ctf_build_ver') !== BUILD_VER) {
+          localStorage.setItem('ctf_build_ver', BUILD_VER);
+          if ('caches' in window) {
+            caches.keys().then(function (keys) {
+              keys.forEach(function (k) { caches.delete(k); });
+            }).catch(function () {});
+          }
+          if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.getRegistrations().then(function (regs) {
+              regs.forEach(function (r) { r.unregister(); });
+            }).catch(function () {});
+          }
+        }
+      } catch (_) {}
+    })();
+  </script>
+  <script type="module" crossorigin src="./assets/index-DtvSLpAy.js"></script>
+  <link rel="modulepreload" crossorigin href="./assets/three-DTGgwLq4.js">
+  <link rel="stylesheet" crossorigin href="./assets/index-C6F-ShUv.css">
+</head>
+<body>
+  <div id="game-shell">
+    <canvas id="game-canvas" aria-label="Capture the Flag 3D Tabletop Arena"></canvas>
+    <div id="ui-layer"></div>
+  </div>
+
+  <button id="fs-btn" type="button" aria-label="Toggle Fullscreen">FULLSCREEN</button>
+
+  <div id="loading-overlay" role="status" aria-live="polite">
+    <div class="paper-card loading-card">
+      <div class="pill">3v3 PAPER-CRAFT PAINTBALL • v7 (Three.js + Blender)</div>
+      <h1 class="loading-title">CAPTURE THE FLAG</h1>
+      <p class="loading-subtitle">Unfolding Blender 4.0 diorama &amp; mixing glossy paintballs…</p>
+      <div class="bar-wrap"><div class="bar-fill" id="loading-bar"></div></div>
+      <div id="loading-text">Preparing tabletop studio…</div>
+      <div id="loading-error" hidden></div>
+    </div>
+  </div>
+
+  <div id="rotate-prompt" hidden>
+    <div class="paper-card rotate-card">
+      <span class="rotate-icon" aria-hidden="true">📱↻</span>
+      <h2 class="rotate-title">Rotate for Landscape</h2>
+      <p class="loading-subtitle">Capture the Flag plays best horizontally with big twin-stick wheels!</p>
+      <button class="paper-btn paper-btn--blue" id="dismiss-rotate" type="button">Play in Portrait Anyway</button>
+    </div>
+  </div>
+
+  <noscript>Please enable JavaScript to play Capture the Flag.</noscript>
+</body>
+</html>

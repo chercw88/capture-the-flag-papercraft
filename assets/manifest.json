@@ -1,0 +1,36 @@
+{
+  "models": [
+    "center_monument.glb",
+    "cover_cardboard_wall.glb",
+    "cover_origami_rock.glb",
+    "cover_paper_crates.glb",
+    "diorama_tray.glb",
+    "fighter_papercraft.glb",
+    "flag_base.glb",
+    "flag_entity.glb",
+    "prop_bunting_banner.glb",
+    "prop_craft_pencil.glb",
+    "prop_craft_ruler.glb",
+    "prop_fence_section.glb",
+    "prop_origami_tree.glb",
+    "prop_paint_pot.glb",
+    "prop_paper_bush.glb",
+    "prop_powerup_star.glb",
+    "prop_tape_roll.glb"
+  ],
+  "textures": [
+    "arena_ground_albedo.png",
+    "cardboard_albedo.png",
+    "cardboard_normal.png",
+    "contact_shadow.png",
+    "craft_cutting_mat_albedo.png",
+    "craft_table_albedo.png",
+    "craft_table_normal.png",
+    "paint_splat_0.png",
+    "paint_splat_1.png",
+    "paint_splat_2.png",
+    "paper_grain_albedo.png",
+    "paper_grain_normal.png",
+    "paper_roughness.png"
+  ]
+}
