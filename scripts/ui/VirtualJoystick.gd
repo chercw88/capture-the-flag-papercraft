@@ -13,16 +13,19 @@ signal stick_pressed()
 @export var max_radius: float = 72.0
 @export var knob_radius: float = 33.0
 @export var deadzone: float = 0.08
+@export var manual_drag_threshold_px: float = 26.0
 @export var follow_thumb: bool = true
 
 var output_vector: Vector2 = Vector2.ZERO
 var is_pressed: bool = false
+var is_manual_aiming: bool = false
 var is_locked_on: bool = false
 var has_auto_target: bool = false
 
 var _touch_index: int = -1
 var _mouse_active: bool = false
 var _base_center: Vector2 = Vector2.ZERO
+var _touch_origin: Vector2 = Vector2.ZERO
 var _knob_offset: Vector2 = Vector2.ZERO
 var _pulse_time: float = 0.0
 
@@ -50,9 +53,11 @@ func reset_stick() -> void:
 	_touch_index = -1
 	_mouse_active = false
 	is_pressed = false
+	is_manual_aiming = false
 	output_vector = Vector2.ZERO
 	_knob_offset = Vector2.ZERO
 	_base_center = size * 0.5
+	_touch_origin = _base_center
 	stick_changed.emit(Vector2.ZERO, false)
 	queue_redraw()
 
@@ -117,16 +122,43 @@ func _clamp_base(pos: Vector2) -> Vector2:
 
 func _begin_drag(local_pos: Vector2) -> void:
 	is_pressed = true
+	is_manual_aiming = false
+	_touch_origin = local_pos
 	_base_center = _clamp_base(local_pos)
+	_knob_offset = Vector2.ZERO
+	output_vector = Vector2.ZERO
 	stick_pressed.emit()
 	_update_drag(local_pos)
 
 
 func _update_drag(local_pos: Vector2) -> void:
+	# For the aim stick, measure displacement from the EXACT initial touch point (_touch_origin)
+	# so touching near the outer edge NEVER creates a fake direction vector that breaks auto-aim!
+	if is_aim_stick:
+		var raw_delta := local_pos - _touch_origin
+		var raw_dist := raw_delta.length()
+		if not is_manual_aiming and raw_dist >= manual_drag_threshold_px:
+			is_manual_aiming = true
+		elif is_manual_aiming and raw_dist < manual_drag_threshold_px * 0.55:
+			is_manual_aiming = false
+
+		if not is_manual_aiming:
+			_knob_offset = raw_delta * 0.35
+			output_vector = Vector2.ZERO
+		else:
+			var clamped_delta := raw_delta
+			if raw_dist > max_radius and raw_dist > 0.001:
+				clamped_delta = (raw_delta / raw_dist) * max_radius
+			_knob_offset = clamped_delta
+			output_vector = (raw_delta / raw_dist) * clampf((raw_dist - manual_drag_threshold_px * 0.5) / max_radius, 0.25, 1.0)
+		stick_changed.emit(output_vector, is_pressed)
+		queue_redraw()
+		return
+
 	var delta := local_pos - _base_center
 	var dist := delta.length()
 
-	# Soft thumb-follow recentering when swiping past the outer rim so fast direction flips feel effortless
+	# Soft thumb-follow recentering on movement stick so fast direction flips feel effortless
 	var follow_limit := max_radius * 1.12
 	if follow_thumb and dist > follow_limit and dist > 0.001:
 		var dir := delta / dist

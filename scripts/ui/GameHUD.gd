@@ -42,6 +42,7 @@ var _move_stick: PaperJoystick
 var _aim_stick: PaperJoystick
 var _dash_btn: Button
 var _dash_fill: ColorRect
+var _auto_fire_btn: Button
 var _touch_toggle_btn: Button
 var _mute_btn: Button
 
@@ -347,6 +348,8 @@ func _build_ui() -> void:
 	_aim_stick = PaperJoystick.new()
 	_aim_stick.accent_color = GameState.COL_GOLD
 	_aim_stick.is_aim_stick = true
+	_aim_stick.follow_thumb = false
+	_aim_stick.manual_drag_threshold_px = 26.0
 	_aim_stick.deadzone = 0.06
 	_aim_stick.anchor_left = 1.0
 	_aim_stick.anchor_right = 1.0
@@ -367,6 +370,27 @@ func _build_ui() -> void:
 			match_ctrl.touch_firing = active
 	)
 	_touch_layer.add_child(_aim_stick)
+
+	# One-Tap AUTO-FIRE Toggle Pill (beside DASH — effortless mobile shooting!)
+	_auto_fire_btn = Button.new()
+	_auto_fire_btn.text = "AUTO: ON"
+	_auto_fire_btn.anchor_left = 1.0
+	_auto_fire_btn.anchor_right = 1.0
+	_auto_fire_btn.anchor_top = 1.0
+	_auto_fire_btn.anchor_bottom = 1.0
+	_auto_fire_btn.offset_left = -280
+	_auto_fire_btn.offset_right = -156
+	_auto_fire_btn.offset_top = -356
+	_auto_fire_btn.offset_bottom = -296
+	PaperStyle.style_button(_auto_fire_btn, GameState.COL_FOLIAGE_MID, GameState.COL_PAPER_WHITE, 14, 18)
+	_auto_fire_btn.pressed.connect(func():
+		if is_instance_valid(match_ctrl):
+			AudioManager.play_sfx("ui_click", -8.0)
+			var on := match_ctrl.toggle_auto_fire()
+			_auto_fire_btn.text = "AUTO: ON" if on else "AUTO: OFF"
+			PaperStyle.style_button(_auto_fire_btn, GameState.COL_FOLIAGE_MID if on else GameState.COL_CARDBOARD, GameState.COL_PAPER_WHITE, 14, 18)
+	)
+	_touch_layer.add_child(_auto_fire_btn)
 
 	# Large Tactile Paper-Cut DASH Button (multi-touch safe while holding left move stick!)
 	_dash_btn = Button.new()

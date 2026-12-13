@@ -15,16 +15,18 @@ var fighters: Array[Fighter] = []
 var player_fighter: Fighter
 var flags: Array[FlagEntity] = []
 
-const AUTO_AIM_RANGE: float = 19.5
-const ASSIST_CONE_DEG: float = 34.0
-const ASSIST_CLOSE_CONE_DEG: float = 48.0
-const ASSIST_STICKY_CONE_DEG: float = 42.0
-const ASSIST_FULL_SNAP_DEG: float = 20.0
+const AUTO_AIM_RANGE: float = 20.5
+const AUTO_FIRE_RANGE: float = 16.5
+const ASSIST_CONE_DEG: float = 42.0
+const ASSIST_CLOSE_CONE_DEG: float = 56.0
+const ASSIST_STICKY_CONE_DEG: float = 48.0
+const ASSIST_FULL_SNAP_DEG: float = 28.0
 const PAINTBALL_SPEED: float = 26.5
-const LEAD_STRENGTH: float = 0.88
-const TAP_FIRE_BUFFER: float = 0.26
+const LEAD_STRENGTH: float = 0.90
+const TAP_FIRE_BUFFER: float = 0.30
 
-# Mobile virtual joystick inputs fed from GameHUD
+# Mobile virtual joystick & effortless auto-aim state
+var auto_fire_enabled: bool = true
 var touch_move_vec: Vector2 = Vector2.ZERO
 var touch_move_active: bool = false
 var touch_aim_vec: Vector2 = Vector2.ZERO
@@ -34,8 +36,11 @@ var locked_target: Fighter = null
 var preview_target: Fighter = null
 var _using_touch_mode: bool = false
 var _tap_fire_timer: float = 0.0
+var _tap_target: Fighter = null
+var _tap_target_timer: float = 0.0
 var _stickiness_target: Fighter = null
 var _stickiness_timer: float = 0.0
+var _lock_ring_3d: MeshInstance3D
 
 
 func _ready() -> void:
@@ -120,6 +125,27 @@ func _ready() -> void:
 		fighters.append(bf)
 
 	camera_rig.target_node = player_fighter
+
+	# Pulsing 3D paper-gold Target Lock Ring beneath the locked enemy on the diorama floor!
+	_lock_ring_3d = MeshInstance3D.new()
+	var tor := TorusMesh.new()
+	tor.inner_radius = 0.86
+	tor.outer_radius = 1.04
+	tor.rings = 28
+	tor.ring_segments = 8
+	_lock_ring_3d.mesh = tor
+	var lmat := StandardMaterial3D.new()
+	lmat.albedo_color = GameState.COL_GOLD
+	lmat.emission_enabled = true
+	lmat.emission = GameState.COL_RED_PRIMARY.lerp(GameState.COL_GOLD, 0.55)
+	lmat.emission_energy_multiplier = 1.15
+	lmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_lock_ring_3d.material_override = lmat
+	_lock_ring_3d.scale = Vector3(1.0, 0.16, 1.0)
+	_lock_ring_3d.visible = false
+	_lock_ring_3d.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_lock_ring_3d)
+
 	# Start in Title Screen with live 3v3 attract skirmish behind the banner!
 	GameState.phase = GameState.MatchPhase.TITLE
 	GameState.match_phase_changed.emit(GameState.phase)
@@ -164,9 +190,13 @@ func _reset_touch_input_state() -> void:
 	touch_firing = false
 	locked_target = null
 	preview_target = null
+	_tap_target = null
+	_tap_target_timer = 0.0
 	_stickiness_target = null
 	_stickiness_timer = 0.0
 	_tap_fire_timer = 0.0
+	if is_instance_valid(_lock_ring_3d):
+		_lock_ring_3d.visible = false
 
 
 func trigger_player_dash() -> void:
@@ -174,11 +204,47 @@ func trigger_player_dash() -> void:
 		player_fighter.wants_dash = true
 
 
+func toggle_auto_fire() -> bool:
+	auto_fire_enabled = not auto_fire_enabled
+	return auto_fire_enabled
+
+
 func notify_touch_aim_tap() -> void:
 	"""Buffers a brief auto-aim shot so quick taps on the right stick always fire cleanly."""
 	_tap_fire_timer = TAP_FIRE_BUFFER
 	if GameState.phase == GameState.MatchPhase.PLAYING:
 		_process_player_input()
+
+
+func try_tap_target_at_screen_pos(screen_pos: Vector2) -> bool:
+	"""Allows mobile players to tap directly on any enemy on screen to lock on and fire a burst!"""
+	if GameState.phase != GameState.MatchPhase.PLAYING or not is_instance_valid(player_fighter) or not player_fighter.is_alive:
+		return false
+	if camera_rig == null or camera_rig.camera == null:
+		return false
+	var cam := camera_rig.camera
+	var best_foe: Fighter = null
+	var best_px := 105.0
+	for foe in get_team_fighters(1 - player_fighter.team):
+		if not foe.is_alive:
+			continue
+		var wp := foe.get_interpolated_position() + Vector3(0.0, 0.9, 0.0)
+		if cam.is_position_behind(wp):
+			continue
+		var sp := cam.unproject_position(wp)
+		var dpx := sp.distance_to(screen_pos)
+		if dpx < best_px:
+			best_px = dpx
+			best_foe = foe
+	if best_foe != null:
+		_tap_target = best_foe
+		_tap_target_timer = 1.35
+		_stickiness_target = best_foe
+		_stickiness_timer = 1.35
+		_tap_fire_timer = maxf(_tap_fire_timer, 0.55)
+		_process_player_input()
+		return true
+	return false
 
 
 func get_aim_target() -> Fighter:
@@ -226,6 +292,10 @@ func _process(delta: float) -> void:
 
 	if _tap_fire_timer > 0.0:
 		_tap_fire_timer = maxf(0.0, _tap_fire_timer - delta)
+	if _tap_target_timer > 0.0:
+		_tap_target_timer = maxf(0.0, _tap_target_timer - delta)
+		if _tap_target_timer <= 0.0 or not is_instance_valid(_tap_target) or not _tap_target.is_alive:
+			_tap_target = null
 	if _stickiness_timer > 0.0:
 		_stickiness_timer = maxf(0.0, _stickiness_timer - delta)
 		if _stickiness_timer <= 0.0 or not is_instance_valid(_stickiness_target) or not _stickiness_target.is_alive:
@@ -235,12 +305,33 @@ func _process(delta: float) -> void:
 		_process_player_input()
 		_tick_match_timer(delta)
 
+	_update_3d_lock_ring()
 	_evaluate_ctf_rules()
+
+
+func _update_3d_lock_ring() -> void:
+	if not is_instance_valid(_lock_ring_3d):
+		return
+	var target: Fighter = get_aim_target()
+	if target == null and GameState.phase == GameState.MatchPhase.PLAYING and GameState.show_touch_controls:
+		target = get_preview_target()
+	if GameState.phase == GameState.MatchPhase.PLAYING and is_instance_valid(target) and target.is_alive:
+		var p := target.get_interpolated_position()
+		var pulse := 1.0 + sin(Time.get_ticks_msec() * 0.011) * (0.09 if target == locked_target else 0.04)
+		_lock_ring_3d.visible = true
+		_lock_ring_3d.global_position = Vector3(p.x, 0.05, p.z)
+		_lock_ring_3d.scale = Vector3(pulse, 0.16, pulse)
+		_lock_ring_3d.rotation.y += 0.05
+	else:
+		_lock_ring_3d.visible = false
 
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch or event is InputEventScreenDrag:
 		_using_touch_mode = true
+		if event is InputEventScreenTouch and (event as InputEventScreenTouch).pressed:
+			if not _is_pointer_over_ui():
+				try_tap_target_at_screen_pos((event as InputEventScreenTouch).position)
 	elif event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.device != -1:
@@ -265,9 +356,14 @@ func _process_player_input() -> void:
 
 	# Keep nearest auto-aim preview updated so HUD reticle & tap-fire feel instantaneous
 	preview_target = _select_auto_aim_target()
+	var touch_mode := _using_touch_mode or DisplayServer.is_touchscreen_available() or GameState.show_touch_controls or touch_move_active
 
-	# 2. Aim & Fire: Mobile Right Virtual Joystick (Tap/Hold Auto-Aim OR Drag Magnetic Assist) OR Desktop Mouse
-	var has_manual_drag := touch_aim_vec.length() > 0.07
+	# 2. Aim & Fire:
+	# Priority A: Right Stick active (manual drag >26px OR effortless tap/hold auto-aim)
+	# Priority B: Tapped directly on an enemy in 3D
+	# Priority C: Smart AUTO-FIRE when enabled in touch mode (auto-locks & shoots visible enemies within 16.5m!)
+	# Priority D: Desktop Mouse Aim + Click
+	var has_manual_drag := touch_aim_vec.length() > 0.18
 	var aim_engaged := touch_aim_active or touch_firing or _tap_fire_timer > 0.0 or has_manual_drag
 
 	if aim_engaged:
@@ -276,23 +372,38 @@ func _process_player_input() -> void:
 			player_fighter.aim_dir = _apply_touch_aim_assist(raw_aim)
 			player_fighter.wants_fire = touch_firing or touch_aim_active or _tap_fire_timer > 0.0
 		else:
-			# Tap or hold right stick without dragging: auto-lock onto nearest visible enemy in range & fire!
-			if is_instance_valid(preview_target):
-				locked_target = preview_target
-				_stickiness_target = preview_target
-				_stickiness_timer = 0.50
-				player_fighter.aim_dir = _predict_aim_dir(preview_target)
+			# Tap or hold right stick without dragging: rock-solid auto-aim at best visible enemy!
+			var chosen: Fighter = _tap_target if (is_instance_valid(_tap_target) and _tap_target.is_alive and _has_clear_shot(_tap_target)) else preview_target
+			if is_instance_valid(chosen):
+				locked_target = chosen
+				_stickiness_target = chosen
+				_stickiness_timer = 0.65
+				player_fighter.aim_dir = _predict_aim_dir(chosen)
 			else:
 				locked_target = null
 				if mv.length() > 0.12:
 					player_fighter.aim_dir = Vector3(mv.x, 0.0, mv.y).normalized()
 			player_fighter.wants_fire = true
-	elif _using_touch_mode or DisplayServer.is_touchscreen_available() or touch_move_active:
-		# On touchscreens, releasing right stick stops firing and smoothly faces movement without fighting left stick
-		locked_target = null
-		player_fighter.wants_fire = false
-		if mv.length() > 0.12:
-			player_fighter.aim_dir = Vector3(mv.x, 0.0, mv.y).normalized()
+	elif touch_mode:
+		# Smart AUTO-FIRE: effortlessly lock onto and shoot enemies in clear line-of-sight while you dodge & run!
+		var auto_t: Fighter = null
+		if auto_fire_enabled:
+			var cand: Fighter = _tap_target if (is_instance_valid(_tap_target) and _tap_target.is_alive) else preview_target
+			if is_instance_valid(cand):
+				var d := player_fighter.global_position.distance_to(cand.global_position)
+				if d <= AUTO_FIRE_RANGE and _has_clear_shot(cand):
+					auto_t = cand
+		if auto_t != null:
+			locked_target = auto_t
+			_stickiness_target = auto_t
+			_stickiness_timer = 0.55
+			player_fighter.aim_dir = _predict_aim_dir(auto_t)
+			player_fighter.wants_fire = true
+		else:
+			locked_target = null
+			player_fighter.wants_fire = false
+			if mv.length() > 0.12:
+				player_fighter.aim_dir = Vector3(mv.x, 0.0, mv.y).normalized()
 	else:
 		# Desktop mouse aim projected cleanly onto Y = 0.85 plane
 		locked_target = null
@@ -312,6 +423,8 @@ func _process_player_input() -> void:
 						player_fighter.aim_dir = aim_v.normalized()
 		elif mv.length() > 0.12:
 			player_fighter.aim_dir = Vector3(mv.x, 0.0, mv.y).normalized()
+
+	player_fighter.set_aim_visual(locked_target)
 
 
 func _has_clear_shot(foe: Fighter) -> bool:

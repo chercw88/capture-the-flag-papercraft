@@ -80,6 +80,10 @@ func _setup_studio_lighting() -> void:
 	env.adjustment_enabled = true
 	env.adjustment_contrast = 1.07
 	env.adjustment_saturation = 1.12
+	env.glow_enabled = true
+	env.glow_intensity = 0.28
+	env.glow_bloom = 0.08
+	env.glow_hdr_threshold = 0.94
 	world_env.environment = env
 	add_child(world_env)
 

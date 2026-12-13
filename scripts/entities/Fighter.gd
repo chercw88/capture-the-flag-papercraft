@@ -323,6 +323,13 @@ func respawn_instant() -> void:
 	_emit_player_hud()
 
 
+var _aim_visual_target: Fighter = null
+
+
+func set_aim_visual(target: Fighter) -> void:
+	_aim_visual_target = target
+
+
 func _process(delta: float) -> void:
 	if GameState.phase == GameState.MatchPhase.PAUSED or GameState.phase == GameState.MatchPhase.VICTORY:
 		return
@@ -349,8 +356,17 @@ func _process(delta: float) -> void:
 	if is_instance_valid(_aim_line):
 		_aim_line.visible = (GameState.phase == GameState.MatchPhase.PLAYING) and is_alive
 		var aim_fwd := Vector3(-sin(visual_yaw), 0.0, -cos(visual_yaw))
+		var locked := is_instance_valid(_aim_visual_target) and _aim_visual_target.is_alive
+		var beam_len := 5.2
+		if locked:
+			var dist_t := get_interpolated_position().distance_to(_aim_visual_target.get_interpolated_position())
+			beam_len = clampf(dist_t - 0.85, 1.4, 16.5)
+		_aim_line.scale = Vector3(1.5 if locked else 1.0, 1.0, beam_len / 5.2)
 		_aim_line.rotation.y = visual_yaw
-		_aim_line.position = aim_fwd * 3.1 + Vector3(0.0, 0.07, 0.0)
+		_aim_line.position = aim_fwd * (0.75 + beam_len * 0.5) + Vector3(0.0, 0.08, 0.0)
+		var amat := _aim_line.material_override as StandardMaterial3D
+		if amat:
+			amat.albedo_color = Color(1.0, 0.72, 0.24, 0.86) if locked else Color(1.0, 0.94, 0.76, 0.48)
 
 	_animate_papercraft_rig(dt)
 	_update_shader_fx()
