@@ -15,11 +15,27 @@ var fighters: Array[Fighter] = []
 var player_fighter: Fighter
 var flags: Array[FlagEntity] = []
 
+const AUTO_AIM_RANGE: float = 19.5
+const ASSIST_CONE_DEG: float = 34.0
+const ASSIST_CLOSE_CONE_DEG: float = 48.0
+const ASSIST_STICKY_CONE_DEG: float = 42.0
+const ASSIST_FULL_SNAP_DEG: float = 20.0
+const PAINTBALL_SPEED: float = 26.5
+const LEAD_STRENGTH: float = 0.88
+const TAP_FIRE_BUFFER: float = 0.26
+
 # Mobile virtual joystick inputs fed from GameHUD
 var touch_move_vec: Vector2 = Vector2.ZERO
+var touch_move_active: bool = false
 var touch_aim_vec: Vector2 = Vector2.ZERO
+var touch_aim_active: bool = false
 var touch_firing: bool = false
+var locked_target: Fighter = null
+var preview_target: Fighter = null
 var _using_touch_mode: bool = false
+var _tap_fire_timer: float = 0.0
+var _stickiness_target: Fighter = null
+var _stickiness_timer: float = 0.0
 
 
 func _ready() -> void:
@@ -111,6 +127,7 @@ func _ready() -> void:
 
 func start_new_match() -> void:
 	_clear_projectiles()
+	_reset_touch_input_state()
 	splat_manager.clear_all_splats()
 	GameState.reset_match_stats()
 	for fl in flags:
@@ -133,14 +150,47 @@ func set_paused(paused: bool) -> void:
 
 func return_to_title() -> void:
 	_clear_projectiles()
+	_reset_touch_input_state()
 	GameState.phase = GameState.MatchPhase.TITLE
 	GameState.match_phase_changed.emit(GameState.phase)
 	AudioManager.stop_bgm()
 
 
+func _reset_touch_input_state() -> void:
+	touch_move_vec = Vector2.ZERO
+	touch_move_active = false
+	touch_aim_vec = Vector2.ZERO
+	touch_aim_active = false
+	touch_firing = false
+	locked_target = null
+	preview_target = null
+	_stickiness_target = null
+	_stickiness_timer = 0.0
+	_tap_fire_timer = 0.0
+
+
 func trigger_player_dash() -> void:
 	if is_instance_valid(player_fighter) and GameState.phase == GameState.MatchPhase.PLAYING:
 		player_fighter.wants_dash = true
+
+
+func notify_touch_aim_tap() -> void:
+	"""Buffers a brief auto-aim shot so quick taps on the right stick always fire cleanly."""
+	_tap_fire_timer = TAP_FIRE_BUFFER
+	if GameState.phase == GameState.MatchPhase.PLAYING:
+		_process_player_input()
+
+
+func get_aim_target() -> Fighter:
+	if is_instance_valid(locked_target) and locked_target.is_alive:
+		return locked_target
+	return null
+
+
+func get_preview_target() -> Fighter:
+	if is_instance_valid(preview_target) and preview_target.is_alive:
+		return preview_target
+	return null
 
 
 func _clear_projectiles() -> void:
@@ -174,6 +224,13 @@ func _process(delta: float) -> void:
 	if GameState.phase == GameState.MatchPhase.PAUSED or GameState.phase == GameState.MatchPhase.VICTORY:
 		return
 
+	if _tap_fire_timer > 0.0:
+		_tap_fire_timer = maxf(0.0, _tap_fire_timer - delta)
+	if _stickiness_timer > 0.0:
+		_stickiness_timer = maxf(0.0, _stickiness_timer - delta)
+		if _stickiness_timer <= 0.0 or not is_instance_valid(_stickiness_target) or not _stickiness_target.is_alive:
+			_stickiness_target = null
+
 	if GameState.phase == GameState.MatchPhase.PLAYING:
 		_process_player_input()
 		_tick_match_timer(delta)
@@ -194,28 +251,51 @@ func _input(event: InputEvent) -> void:
 
 func _process_player_input() -> void:
 	if not is_instance_valid(player_fighter) or not player_fighter.is_alive:
+		locked_target = null
+		preview_target = null
 		return
 
 	# 1. Movement: merge Keyboard WASD/Arrows + Mobile Left Virtual Joystick
 	var kb := Input.get_vector("move_left", "move_right", "move_up", "move_down")
-	var mv := touch_move_vec if touch_move_vec.length() > 0.08 else kb
+	var mv := touch_move_vec if touch_move_vec.length() > 0.06 else kb
 	player_fighter.move_input = mv
 
 	if Input.is_action_just_pressed("dash"):
 		player_fighter.wants_dash = true
 
-	# 2. Aim & Fire: Mobile Right Virtual Joystick OR Desktop Mouse Aim + Left Click
-	if touch_aim_vec.length() > 0.12:
-		var raw_aim := Vector3(touch_aim_vec.x, 0.0, touch_aim_vec.y).normalized()
-		player_fighter.aim_dir = _apply_touch_aim_assist(raw_aim)
-		player_fighter.wants_fire = touch_firing
-	elif _using_touch_mode or DisplayServer.is_touchscreen_available():
-		# On touchscreens, only the Right Aim Stick fires (never accidental mouse emulation from Left Stick!)
+	# Keep nearest auto-aim preview updated so HUD reticle & tap-fire feel instantaneous
+	preview_target = _select_auto_aim_target()
+
+	# 2. Aim & Fire: Mobile Right Virtual Joystick (Tap/Hold Auto-Aim OR Drag Magnetic Assist) OR Desktop Mouse
+	var has_manual_drag := touch_aim_vec.length() > 0.07
+	var aim_engaged := touch_aim_active or touch_firing or _tap_fire_timer > 0.0 or has_manual_drag
+
+	if aim_engaged:
+		if has_manual_drag:
+			var raw_aim := Vector3(touch_aim_vec.x, 0.0, touch_aim_vec.y).normalized()
+			player_fighter.aim_dir = _apply_touch_aim_assist(raw_aim)
+			player_fighter.wants_fire = touch_firing or touch_aim_active or _tap_fire_timer > 0.0
+		else:
+			# Tap or hold right stick without dragging: auto-lock onto nearest visible enemy in range & fire!
+			if is_instance_valid(preview_target):
+				locked_target = preview_target
+				_stickiness_target = preview_target
+				_stickiness_timer = 0.50
+				player_fighter.aim_dir = _predict_aim_dir(preview_target)
+			else:
+				locked_target = null
+				if mv.length() > 0.12:
+					player_fighter.aim_dir = Vector3(mv.x, 0.0, mv.y).normalized()
+			player_fighter.wants_fire = true
+	elif _using_touch_mode or DisplayServer.is_touchscreen_available() or touch_move_active:
+		# On touchscreens, releasing right stick stops firing and smoothly faces movement without fighting left stick
+		locked_target = null
 		player_fighter.wants_fire = false
-		if mv.length() > 0.15:
+		if mv.length() > 0.12:
 			player_fighter.aim_dir = Vector3(mv.x, 0.0, mv.y).normalized()
 	else:
 		# Desktop mouse aim projected cleanly onto Y = 0.85 plane
+		locked_target = null
 		var mouse_fire := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not _is_pointer_over_ui()
 		player_fighter.wants_fire = mouse_fire
 		if camera_rig and camera_rig.camera:
@@ -230,28 +310,153 @@ func _process_player_input() -> void:
 					aim_v.y = 0.0
 					if aim_v.length() > 0.25:
 						player_fighter.aim_dir = aim_v.normalized()
-		elif mv.length() > 0.15:
+		elif mv.length() > 0.12:
 			player_fighter.aim_dir = Vector3(mv.x, 0.0, mv.y).normalized()
 
 
-func _apply_touch_aim_assist(raw_dir: Vector3) -> Vector3:
-	"""Gentle 11-degree magnetic aim assist on mobile touchstick so paintball shots feel awesome!"""
-	var best_dir := raw_dir
-	var best_dot := cos(deg_to_rad(11.5))
-	for foe in get_team_fighters(GameState.Team.BLUE):
+func _has_clear_shot(foe: Fighter) -> bool:
+	var w3d := get_world_3d()
+	if w3d == null or w3d.direct_space_state == null:
+		return true
+	var from_p := player_fighter.global_position + Vector3(0.0, 0.88, 0.0)
+	var to_p := foe.global_position + Vector3(0.0, 0.88, 0.0)
+	var query := PhysicsRayQueryParameters3D.create(from_p, to_p)
+	query.collision_mask = 2
+	return w3d.direct_space_state.intersect_ray(query).is_empty()
+
+
+func _predict_aim_dir(foe: Fighter) -> Vector3:
+	"""Computes 2-step predictive ballistic intercept direction so moving enemies are easy to hit."""
+	var from_pos := player_fighter.global_position
+	var target_pos := foe.global_position
+	var to_foe := target_pos - from_pos
+	to_foe.y = 0.0
+	var dist := to_foe.length()
+	if dist < 0.05:
+		return player_fighter.aim_dir
+
+	var foe_vel := Vector3(foe.velocity.x, 0.0, foe.velocity.z)
+	var lead_pos := target_pos
+	if foe_vel.length_squared() > 0.04:
+		var t0 := clampf(dist / PAINTBALL_SPEED, 0.0, 0.70)
+		var p1 := target_pos + foe_vel * (t0 * LEAD_STRENGTH)
+		var dist1 := Vector2(p1.x - from_pos.x, p1.z - from_pos.z).length()
+		var t1 := clampf(dist1 / PAINTBALL_SPEED, 0.0, 0.70)
+		lead_pos = target_pos + foe_vel * (t1 * LEAD_STRENGTH)
+		lead_pos.x = clampf(lead_pos.x, -GameState.ARENA_HALF_W, GameState.ARENA_HALF_W)
+		lead_pos.z = clampf(lead_pos.z, -GameState.ARENA_HALF_D, GameState.ARENA_HALF_D)
+
+	var aim_v := lead_pos - from_pos
+	aim_v.y = 0.0
+	return aim_v.normalized() if aim_v.length_squared() > 0.0001 else (to_foe / dist)
+
+
+func _select_auto_aim_target() -> Fighter:
+	"""Selects the best enemy in range for tap/hold auto-aim, prioritizing clear LOS, proximity, flag carrier, and sticky target."""
+	var best_foe: Fighter = null
+	var best_score: float = INF
+	var enemy_team := 1 - player_fighter.team
+
+	for foe in get_team_fighters(enemy_team):
 		if not foe.is_alive:
 			continue
 		var diff := foe.global_position - player_fighter.global_position
 		diff.y = 0.0
 		var dist := diff.length()
-		if dist > 15.5 or dist < 0.5:
+		if dist > AUTO_AIM_RANGE or dist < 0.25:
 			continue
-		var dir := diff / dist
-		var dp := raw_dir.dot(dir)
-		if dp > best_dot:
-			best_dot = dp
-			best_dir = raw_dir.lerp(dir, 0.65).normalized()
-	return best_dir
+
+		var has_los := _has_clear_shot(foe)
+		if not has_los and dist > 7.5:
+			continue
+
+		var score := dist
+		if not has_los:
+			score += 14.0
+		if foe.carried_flag != null:
+			score -= 2.8
+		if foe == _stickiness_target:
+			score -= 1.8
+		if foe.hp < 45.0:
+			score -= 1.2
+		if foe.spawn_shield_timer > 0.0:
+			score += 8.0
+
+		if score < best_score:
+			best_score = score
+			best_foe = foe
+
+	return best_foe
+
+
+func _apply_touch_aim_assist(raw_dir: Vector3) -> Vector3:
+	"""Wide magnetic aim assist with cover LOS awareness, soft target stickiness, and predictive lead."""
+	var best_foe: Fighter = null
+	var best_pred_dir := raw_dir
+	var best_score: float = INF
+	var best_angle_deg: float = 999.0
+	var best_cone_deg: float = ASSIST_CONE_DEG
+	var enemy_team := 1 - player_fighter.team
+
+	for foe in get_team_fighters(enemy_team):
+		if not foe.is_alive:
+			continue
+		var diff := foe.global_position - player_fighter.global_position
+		diff.y = 0.0
+		var dist := diff.length()
+		if dist > AUTO_AIM_RANGE or dist < 0.25:
+			continue
+
+		var direct_dir := diff / dist
+		var pred_dir := _predict_aim_dir(foe)
+		var dp := maxf(raw_dir.dot(direct_dir), raw_dir.dot(pred_dir))
+		var angle_deg := rad_to_deg(acos(clampf(dp, -1.0, 1.0)))
+
+		var cone_deg := ASSIST_CONE_DEG
+		if dist < 5.5:
+			cone_deg = lerpf(ASSIST_CLOSE_CONE_DEG, ASSIST_CONE_DEG, clampf((dist - 1.5) / 4.0, 0.0, 1.0))
+		if foe == _stickiness_target:
+			cone_deg = maxf(cone_deg, ASSIST_STICKY_CONE_DEG)
+
+		if angle_deg > cone_deg:
+			continue
+
+		var has_los := _has_clear_shot(foe)
+		if not has_los and dist > 7.5:
+			continue
+
+		var score := angle_deg * 0.28 + dist * 0.22
+		if not has_los:
+			score += 9.5
+		if foe == _stickiness_target:
+			score -= 2.2
+		if foe.carried_flag != null:
+			score -= 1.5
+		if foe.spawn_shield_timer > 0.0:
+			score += 4.5
+
+		if score < best_score:
+			best_score = score
+			best_foe = foe
+			best_pred_dir = pred_dir
+			best_angle_deg = angle_deg
+			best_cone_deg = cone_deg
+
+	if best_foe == null:
+		locked_target = null
+		return raw_dir
+
+	locked_target = best_foe
+	_stickiness_target = best_foe
+	_stickiness_timer = 0.50
+
+	var weight := 1.0
+	if best_angle_deg > ASSIST_FULL_SNAP_DEG:
+		var t := clampf((best_angle_deg - ASSIST_FULL_SNAP_DEG) / maxf(1.0, best_cone_deg - ASSIST_FULL_SNAP_DEG), 0.0, 1.0)
+		var smooth_t := t * t * (3.0 - 2.0 * t)
+		weight = lerpf(1.0, 0.40, smooth_t)
+
+	return raw_dir.lerp(best_pred_dir, weight).normalized()
 
 
 func _is_pointer_over_ui() -> bool:

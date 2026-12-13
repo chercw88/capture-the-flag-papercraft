@@ -3,7 +3,7 @@ extends Node
 
 ## Smart Tactical 3v3 CTF AI Brain.
 ## Handles dynamic Striker / Support / Defender roles, A* obstacle navigation,
-## flag carrier interception & escort, flanking lanes, predictive paintball aiming,
+## flag carrier interception & escort, flanking lanes, smooth predictive paintball aiming,
 ## and cover-aware strafing with difficulty scaling.
 
 var fighter: Fighter
@@ -16,6 +16,10 @@ var _strafe_dir: float = 1.0
 var _strafe_timer: float = 0.0
 var _preferred_flank_z: float = 0.0
 var _fire_burst_timer: float = 0.0
+var _is_burst_firing: bool = true
+var _aim_jitter_timer: float = 0.0
+var _aim_jitter_offset: float = 0.0
+var _smoothed_move_vec: Vector3 = Vector3.ZERO
 
 
 func setup(p_fighter: Fighter, p_match_ctrl: Node) -> void:
@@ -24,6 +28,8 @@ func setup(p_fighter: Fighter, p_match_ctrl: Node) -> void:
 	_strafe_dir = 1.0 if randf() < 0.5 else -1.0
 	_preferred_flank_z = -9.6 if (fighter.role == GameState.Role.STRIKER) else 9.6
 	_repath_timer = randf_range(0.05, 0.35)
+	_fire_burst_timer = randf_range(0.9, 1.6)
+	_is_burst_firing = true
 
 
 func tick_ai(delta: float) -> void:
@@ -33,10 +39,15 @@ func tick_ai(delta: float) -> void:
 	_repath_timer -= delta
 	_strafe_timer -= delta
 	_fire_burst_timer -= delta
+	_aim_jitter_timer -= delta
 
 	if _strafe_timer <= 0.0:
 		_strafe_timer = randf_range(0.9, 1.9)
 		_strafe_dir = -_strafe_dir
+
+	if _fire_burst_timer <= 0.0:
+		_is_burst_firing = not _is_burst_firing
+		_fire_burst_timer = randf_range(1.15, 1.85) if _is_burst_firing else randf_range(0.24, 0.44)
 
 	var own_flag: FlagEntity = match_ctrl.get_flag(fighter.team)
 	var enemy_flag: FlagEntity = match_ctrl.get_flag(1 - fighter.team)
@@ -48,7 +59,7 @@ func tick_ai(delta: float) -> void:
 
 	# 2. Recalculate A* Path smoothly
 	if _repath_timer <= 0.0:
-		_repath_timer = randf_range(0.38, 0.58)
+		_repath_timer = randf_range(0.36, 0.54)
 		var grid: ArenaGrid = match_ctrl.arena_grid
 		if grid != null:
 			_path = grid.find_path(fighter.global_position, goal_pos)
@@ -57,7 +68,7 @@ func tick_ai(delta: float) -> void:
 	# 3. Follow path waypoints + smooth teammate separation
 	var move_vec := Vector3.ZERO
 	if _path.size() > 0:
-		while _path_idx < _path.size() - 1 and fighter.global_position.distance_to(_path[_path_idx]) < 1.25:
+		while _path_idx < _path.size() - 1 and fighter.global_position.distance_to(_path[_path_idx]) < 1.35:
 			_path_idx += 1
 		var wp := _path[_path_idx]
 		var to_wp := Vector3(wp.x - fighter.global_position.x, 0.0, wp.z - fighter.global_position.z)
@@ -75,7 +86,7 @@ func tick_ai(delta: float) -> void:
 		if d > 0.01 and d < 2.2:
 			move_vec += diff.normalized() * ((2.2 - d) / 2.2) * 0.85
 
-	# 4. Target Selection & Predictive Paintball Combat
+	# 4. Target Selection & Smooth Predictive Paintball Combat
 	var target: Fighter = _pick_combat_target(own_flag)
 	var engaged := false
 	if is_instance_valid(target):
@@ -84,38 +95,44 @@ func tick_ai(delta: float) -> void:
 		var dist := to_t.length()
 		var has_los := _has_line_of_sight(fighter.global_position, target.global_position)
 
-		var engage_range := 14.5
+		var engage_range := 16.0
 		if dist < engage_range and has_los:
 			engaged = true
-			# Predictive aim lead scaled by difficulty
-			var lead_mult := 0.22
-			var spread := 0.14
+			# Predictive aim lead scaled by difficulty (smooth jitter refreshed per shot cadence, not 60Hz!)
+			var lead_mult := 0.55
+			var spread := 0.055
 			match GameState.difficulty:
 				GameState.Difficulty.CHILL:
-					lead_mult = 0.10
-					spread = 0.22
-				GameState.Difficulty.STANDARD:
 					lead_mult = 0.28
-					spread = 0.12
+					spread = 0.10
+				GameState.Difficulty.STANDARD:
+					lead_mult = 0.55
+					spread = 0.055
 				GameState.Difficulty.PRO:
-					lead_mult = 0.45
-					spread = 0.06
+					lead_mult = 0.80
+					spread = 0.025
 
-			var travel_t := dist / 26.5
+			if _aim_jitter_timer <= 0.0:
+				_aim_jitter_timer = randf_range(0.22, 0.34)
+				_aim_jitter_offset = randf_range(-spread, spread)
+
+			var travel_t := dist / Paintball.SPEED
 			var pred_pos := target.global_position + target.velocity * (travel_t * lead_mult)
-			var aim_v := (pred_pos - fighter.global_position)
+			var aim_v := pred_pos - fighter.global_position
 			aim_v.y = 0.0
 			if aim_v.length_squared() > 0.01:
-				var base_ang := atan2(aim_v.z, aim_v.x) + randf_range(-spread, spread)
+				var base_ang := atan2(aim_v.z, aim_v.x) + _aim_jitter_offset
 				fighter.aim_dir = Vector3(cos(base_ang), 0.0, sin(base_ang))
 
-			# Burst fire so combat sounds punchy and rhythmic
-			fighter.wants_fire = (dist < 13.5) and (sin(Time.get_ticks_msec() * 0.005 + float(fighter.get_instance_id() % 10)) > -0.45)
+			# Punchy rhythmic burst fire (always fire when very close so close duels feel intense!)
+			fighter.wants_fire = (dist < 15.0) and (_is_burst_firing or dist < 6.0)
 
 			# Tactical combat strafing when not carrying flag
-			if fighter.carried_flag == null and dist < 9.5:
+			if fighter.carried_flag == null and dist < 9.5 and to_t.length_squared() > 0.01:
 				var perp := Vector3(-to_t.z, 0.0, to_t.x).normalized() * _strafe_dir
-				move_vec = (move_vec * 0.65 + perp * 0.65).normalized()
+				var blended := move_vec * 0.65 + perp * 0.65
+				if blended.length_squared() > 0.01:
+					move_vec = blended.normalized()
 
 			# Smart paper-fold dash when low HP or escaping with enemy flag!
 			if (fighter.carried_flag != null and dist < 6.5) or (fighter.hp <= 40.0 and dist < 8.0):
@@ -126,12 +143,17 @@ func tick_ai(delta: float) -> void:
 	else:
 		fighter.wants_fire = false
 
-	if not engaged and move_vec.length_squared() > 0.05:
-		fighter.aim_dir = move_vec.normalized()
-
 	if move_vec.length_squared() > 0.01:
 		move_vec = move_vec.normalized()
-	fighter.move_input = Vector2(move_vec.x, move_vec.z)
+	_smoothed_move_vec = _smoothed_move_vec.lerp(move_vec, 1.0 - exp(-10.0 * delta))
+
+	if not engaged and _smoothed_move_vec.length_squared() > 0.05:
+		fighter.aim_dir = _smoothed_move_vec.normalized()
+
+	var out_move := _smoothed_move_vec
+	if out_move.length() > 1.0:
+		out_move = out_move.normalized()
+	fighter.move_input = Vector2(out_move.x, out_move.z)
 
 
 func _choose_objective(own_flag: FlagEntity, enemy_flag: FlagEntity, home_base: Vector3, enemy_base: Vector3) -> Vector3:
@@ -184,7 +206,7 @@ func _choose_objective(own_flag: FlagEntity, enemy_flag: FlagEntity, home_base: 
 			return Vector3(dir_to_enemy * 2.5, 0.0, sin(t * 1.4) * 7.8)
 
 		GameState.Role.DEFENDER:
-			# Guard base approaches; rush intruders within 11m of home flag!
+			# Guard base approaches; rush intruders within 12m of home flag!
 			var nearest_intruder: Fighter = null
 			var best_d := 12.0
 			for foe_raw in match_ctrl.get_team_fighters(1 - fighter.team):
@@ -211,7 +233,7 @@ func _pick_combat_target(own_flag: FlagEntity) -> Fighter:
 		if not foe.is_alive or foe.spawn_shield_timer > 0.0:
 			continue
 		var d: float = fighter.global_position.distance_to(foe.global_position)
-		if d > 16.5:
+		if d > 17.5:
 			continue
 		var score: float = 20.0 - d
 		# High priority on whoever stole our flag!
@@ -226,11 +248,13 @@ func _pick_combat_target(own_flag: FlagEntity) -> Fighter:
 
 
 func _has_line_of_sight(from_p: Vector3, to_p: Vector3) -> bool:
+	var p0 := from_p + Vector3(0.0, 0.84, 0.0)
+	var p1 := to_p + Vector3(0.0, 0.84, 0.0)
+	if p0.distance_squared_to(p1) < 0.001:
+		return true
 	var space := fighter.get_world_3d().direct_space_state
-	var q := PhysicsRayQueryParameters3D.create(
-		from_p + Vector3(0.0, 0.85, 0.0),
-		to_p + Vector3(0.0, 0.85, 0.0)
-	)
+	var q := PhysicsRayQueryParameters3D.create(p0, p1)
 	q.collision_mask = 2  # Cover walls only
+	q.hit_from_inside = true
 	var hit := space.intersect_ray(q)
 	return hit.is_empty()

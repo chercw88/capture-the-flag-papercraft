@@ -6,26 +6,44 @@ extends Control
 ## globally via _input() so fast thumb sweeps outside the ring NEVER get stuck!
 
 signal stick_changed(vec: Vector2, is_active: bool)
+signal stick_pressed()
 
 @export var accent_color: Color = GameState.COL_RED_PRIMARY
 @export var is_aim_stick: bool = false
-@export var max_radius: float = 70.0
-@export var knob_radius: float = 32.0
-@export var deadzone: float = 0.12
+@export var max_radius: float = 72.0
+@export var knob_radius: float = 33.0
+@export var deadzone: float = 0.08
+@export var follow_thumb: bool = true
 
 var output_vector: Vector2 = Vector2.ZERO
 var is_pressed: bool = false
+var is_locked_on: bool = false
+var has_auto_target: bool = false
 
 var _touch_index: int = -1
 var _mouse_active: bool = false
 var _base_center: Vector2 = Vector2.ZERO
 var _knob_offset: Vector2 = Vector2.ZERO
+var _pulse_time: float = 0.0
 
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	_base_center = size * 0.5
 	resized.connect(func(): if not is_pressed: _base_center = size * 0.5)
+
+
+func set_aim_feedback(locked: bool, auto_ready: bool) -> void:
+	if is_locked_on != locked or has_auto_target != auto_ready:
+		is_locked_on = locked
+		has_auto_target = auto_ready
+		queue_redraw()
+
+
+func _process(delta: float) -> void:
+	if is_aim_stick and is_visible_in_tree() and (is_pressed or is_locked_on or has_auto_target):
+		_pulse_time += delta
+		queue_redraw()
 
 
 func reset_stick() -> void:
@@ -89,20 +107,35 @@ func _input(event: InputEvent) -> void:
 				reset_stick()
 
 
+func _clamp_base(pos: Vector2) -> Vector2:
+	var pad := max_radius + 8.0
+	return Vector2(
+		clampf(pos.x, pad, maxf(pad, size.x - pad)),
+		clampf(pos.y, pad, maxf(pad, size.y - pad))
+	)
+
+
 func _begin_drag(local_pos: Vector2) -> void:
 	is_pressed = true
-	_base_center = Vector2(
-		clampf(local_pos.x, max_radius + 8.0, maxf(max_radius + 8.0, size.x - max_radius - 8.0)),
-		clampf(local_pos.y, max_radius + 8.0, maxf(max_radius + 8.0, size.y - max_radius - 8.0))
-	)
+	_base_center = _clamp_base(local_pos)
+	stick_pressed.emit()
 	_update_drag(local_pos)
 
 
 func _update_drag(local_pos: Vector2) -> void:
 	var delta := local_pos - _base_center
 	var dist := delta.length()
-	if dist > max_radius:
-		delta = delta.normalized() * max_radius
+
+	# Soft thumb-follow recentering when swiping past the outer rim so fast direction flips feel effortless
+	var follow_limit := max_radius * 1.12
+	if follow_thumb and dist > follow_limit and dist > 0.001:
+		var dir := delta / dist
+		_base_center = _clamp_base(local_pos - dir * follow_limit)
+		delta = local_pos - _base_center
+		dist = delta.length()
+
+	if dist > max_radius and dist > 0.001:
+		delta = (delta / dist) * max_radius
 		dist = max_radius
 	_knob_offset = delta
 
@@ -119,39 +152,58 @@ func _update_drag(local_pos: Vector2) -> void:
 
 func _draw() -> void:
 	var c := _base_center if is_pressed else size * 0.5
-	var base_alpha := 0.92 if is_pressed else 0.62
+	var base_alpha := 0.94 if is_pressed else 0.68
+	var ring_col := GameState.COL_RED_PRIMARY if (is_aim_stick and is_locked_on) else accent_color
 
 	# Soft warm drop shadow under cardstock ring
 	draw_circle(c + Vector2(0, 5), max_radius + 4.0, Color(0.14, 0.10, 0.07, 0.24 * base_alpha))
 
 	# Outer die-cut white paper ring + translucent cream core
-	draw_circle(c, max_radius, Color(0.96, 0.93, 0.87, 0.36 * base_alpha))
-	draw_arc(c, max_radius, 0.0, TAU, 36, Color(0.99, 0.98, 0.95, 0.90 * base_alpha), 5.0, true)
+	draw_circle(c, max_radius, Color(0.96, 0.93, 0.87, 0.38 * base_alpha))
+	draw_arc(c, max_radius, 0.0, TAU, 36, Color(0.99, 0.98, 0.95, 0.92 * base_alpha), 5.0, true)
+
+	# Aim stick magnetic lock-on / auto-target pulse halo
+	if is_aim_stick and (is_locked_on or has_auto_target):
+		var pulse := 0.5 + 0.5 * sin(_pulse_time * (8.5 if is_locked_on else 3.8))
+		var halo_r := max_radius + (6.0 + pulse * 3.5 if is_locked_on else 4.0)
+		var halo_a := (0.78 + 0.20 * pulse) if is_locked_on else (0.34 + 0.18 * pulse)
+		var halo_col := GameState.COL_RED_PRIMARY if is_locked_on else GameState.COL_GOLD
+		draw_arc(c, halo_r, 0.0, TAU, 36, Color(halo_col.r, halo_col.g, halo_col.b, halo_a), 3.8 if is_locked_on else 2.6, true)
 
 	# Stitched inner guide ring
 	var segs := 16
 	for i in range(segs):
 		var a0 := float(i) * TAU / float(segs)
 		var a1 := a0 + (TAU / float(segs)) * 0.52
-		draw_arc(c, max_radius * 0.66, a0, a1, 4, Color(accent_color.r, accent_color.g, accent_color.b, 0.48 * base_alpha), 2.5, true)
+		draw_arc(c, max_radius * 0.66, a0, a1, 4, Color(ring_col.r, ring_col.g, ring_col.b, 0.52 * base_alpha), 2.5, true)
 
 	# 4 small directional cardstock notches
 	for k in range(4):
 		var ang := float(k) * PI * 0.5
 		var p0 := c + Vector2(cos(ang), sin(ang)) * (max_radius - 11.0)
 		var p1 := c + Vector2(cos(ang), sin(ang)) * (max_radius - 3.0)
-		draw_line(p0, p1, Color(accent_color.r, accent_color.g, accent_color.b, 0.68 * base_alpha), 3.0, true)
+		draw_line(p0, p1, Color(ring_col.r, ring_col.g, ring_col.b, 0.72 * base_alpha), 3.0, true)
+
+	# Directional aim indicator wedge on the outer ring when manually dragging the aim stick
+	if is_aim_stick and is_pressed and output_vector.length() > 0.08:
+		var aim_ang := output_vector.angle()
+		var tip := c + Vector2(cos(aim_ang), sin(aim_ang)) * (max_radius + 11.0)
+		var left_pt := c + Vector2(cos(aim_ang - 0.16), sin(aim_ang - 0.16)) * (max_radius - 1.0)
+		var right_pt := c + Vector2(cos(aim_ang + 0.16), sin(aim_ang + 0.16)) * (max_radius - 1.0)
+		draw_colored_polygon(PackedVector2Array([tip, left_pt, right_pt]), ring_col)
 
 	# Raised tactile cardstock thumb puck!
 	var kc := c + _knob_offset
 	draw_circle(kc + Vector2(0, 4), knob_radius, Color(0.12, 0.08, 0.05, 0.32))
 	draw_circle(kc, knob_radius, Color(GameState.COL_PAPER_CREAM.r, GameState.COL_PAPER_CREAM.g, GameState.COL_PAPER_CREAM.b, 0.96))
-	draw_arc(kc, knob_radius, 0.0, TAU, 28, accent_color, 5.0, true)
-	draw_circle(kc, knob_radius * 0.42, accent_color if is_pressed else Color(accent_color.r, accent_color.g, accent_color.b, 0.74))
+	draw_arc(kc, knob_radius, 0.0, TAU, 28, ring_col, 5.0, true)
+	draw_circle(kc, knob_radius * 0.44, ring_col if is_pressed else Color(ring_col.r, ring_col.g, ring_col.b, 0.78))
 
 	if is_aim_stick:
-		var r := knob_radius * 0.24
-		draw_line(kc + Vector2(-r, 0), kc + Vector2(r, 0), GameState.COL_PAPER_WHITE, 2.5, true)
-		draw_line(kc + Vector2(0, -r), kc + Vector2(0, r), GameState.COL_PAPER_WHITE, 2.5, true)
+		var r := knob_radius * 0.26
+		draw_line(kc + Vector2(-r, 0), kc + Vector2(r, 0), GameState.COL_PAPER_WHITE, 2.6, true)
+		draw_line(kc + Vector2(0, -r), kc + Vector2(0, r), GameState.COL_PAPER_WHITE, 2.6, true)
+		if is_locked_on or has_auto_target:
+			draw_arc(kc, knob_radius * 0.64, 0.0, TAU, 20, Color(ring_col.r, ring_col.g, ring_col.b, 0.85 if is_locked_on else 0.45), 2.2, true)
 	else:
 		draw_circle(kc, 5.5, GameState.COL_PAPER_WHITE)

@@ -20,12 +20,23 @@ var _feed_panel: PanelContainer
 var _feed_lbl: Label
 var _feed_timer: float = 0.0
 
+var _hp_panel: PanelContainer
+var _hp_bar_bg: Panel
+var _hp_bar_trail: ColorRect
 var _hp_bar_fill: ColorRect
 var _hp_lbl: Label
+var _damage_flash_frame: Panel
 var _carry_banner: PanelContainer
 var _respawn_banner: PanelContainer
 var _respawn_lbl: Label
 
+var _last_hp: float = 100.0
+var _hp_pct: float = 1.0
+var _hp_trail_pct: float = 1.0
+var _hp_flash_timer: float = 0.0
+var _hud_anim_time: float = 0.0
+
+var _reticle_overlay: TargetReticleOverlay
 var _touch_layer: Control
 var _move_stick: PaperJoystick
 var _aim_stick: PaperJoystick
@@ -36,6 +47,58 @@ var _mute_btn: Button
 
 # Offscreen paper-arrow pointers for Coral Flag & Cobalt Flag
 var _flag_pointers: Array[PanelContainer] = []
+
+
+class TargetReticleOverlay extends Control:
+	var target_pos: Vector2 = Vector2.ZERO
+	var show_reticle: bool = false
+	var is_locked: bool = false
+	var anim_time: float = 0.0
+
+	func _ready() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		set_anchors_preset(Control.PRESET_FULL_RECT)
+
+	func update_reticle(visible_now: bool, screen_pos: Vector2, locked: bool, t: float) -> void:
+		var changed := (show_reticle != visible_now) or (is_locked != locked) or (visible_now and target_pos.distance_squared_to(screen_pos) > 0.25)
+		show_reticle = visible_now
+		target_pos = screen_pos
+		is_locked = locked
+		anim_time = t
+		if show_reticle or changed:
+			queue_redraw()
+
+	func _draw() -> void:
+		if not show_reticle:
+			return
+		var pulse := 0.5 + 0.5 * sin(anim_time * (9.0 if is_locked else 4.0))
+		var r := (24.0 + pulse * 4.5) if is_locked else (29.0 + pulse * 3.0)
+		var arm := 10.0 if is_locked else 8.0
+		var col := GameState.COL_RED_PRIMARY if is_locked else GameState.COL_GOLD
+		var alpha := 0.94 if is_locked else 0.58
+		var stroke := 3.6 if is_locked else 2.4
+		var draw_col := Color(col.r, col.g, col.b, alpha)
+		var shadow_col := Color(0.14, 0.10, 0.08, 0.35 * alpha)
+
+		# 4 crisp paper-cut corner brackets around targeted enemy
+		var corners := [
+			[Vector2(-1, -1), Vector2(1, 0), Vector2(0, 1)],
+			[Vector2(1, -1), Vector2(-1, 0), Vector2(0, 1)],
+			[Vector2(-1, 1), Vector2(1, 0), Vector2(0, -1)],
+			[Vector2(1, 1), Vector2(-1, 0), Vector2(0, -1)],
+		]
+		for item in corners:
+			var corner_dir: Vector2 = item[0]
+			var dx: Vector2 = item[1]
+			var dy: Vector2 = item[2]
+			var p := target_pos + corner_dir * r
+			draw_line(p + Vector2(0, 2), p + dx * arm + Vector2(0, 2), shadow_col, stroke + 1.0, true)
+			draw_line(p + Vector2(0, 2), p + dy * arm + Vector2(0, 2), shadow_col, stroke + 1.0, true)
+			draw_line(p, p + dx * arm, draw_col, stroke, true)
+			draw_line(p, p + dy * arm, draw_col, stroke, true)
+
+		if is_locked:
+			draw_arc(target_pos, 5.5, 0.0, TAU, 16, Color(1.0, 0.98, 0.92, 0.92), 2.2, true)
 
 
 func setup(p_match: MatchController) -> void:
@@ -51,6 +114,21 @@ func _build_ui() -> void:
 	_root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_root)
+
+	# --- 0. NON-BLOCKING SCREEN-EDGE HIT FLASH + TARGET LOCK RETICLE ---
+	_damage_flash_frame = Panel.new()
+	_damage_flash_frame.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_damage_flash_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var dmg_sb := StyleBoxFlat.new()
+	dmg_sb.draw_center = false
+	dmg_sb.border_color = Color(GameState.COL_RED_PAINT.r, GameState.COL_RED_PAINT.g, GameState.COL_RED_PAINT.b, 0.72)
+	dmg_sb.set_border_width_all(12)
+	_damage_flash_frame.add_theme_stylebox_override("panel", dmg_sb)
+	_damage_flash_frame.modulate = Color(1.0, 1.0, 1.0, 0.0)
+	_root.add_child(_damage_flash_frame)
+
+	_reticle_overlay = TargetReticleOverlay.new()
+	_root.add_child(_reticle_overlay)
 
 	# --- 1. TOP-CENTER FOLDED PAPER SCOREBOARD BANNER ---
 	var top_bar := HBoxContainer.new()
@@ -176,9 +254,9 @@ func _build_ui() -> void:
 	_carry_banner.visible = false
 	bot_box.add_child(_carry_banner)
 
-	var hp_panel := PanelContainer.new()
-	hp_panel.custom_minimum_size = Vector2(270, 46)
-	hp_panel.add_theme_stylebox_override("panel", PaperStyle.make_card_style(GameState.COL_PAPER_CREAM, GameState.COL_PAPER_WHITE, 14, 4, 7))
+	_hp_panel = PanelContainer.new()
+	_hp_panel.custom_minimum_size = Vector2(270, 46)
+	_hp_panel.add_theme_stylebox_override("panel", PaperStyle.make_card_style(GameState.COL_PAPER_CREAM, GameState.COL_PAPER_WHITE, 14, 4, 7))
 	var hp_row := HBoxContainer.new()
 	hp_row.add_theme_constant_override("separation", 10)
 	hp_row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -188,20 +266,28 @@ func _build_ui() -> void:
 	PaperStyle.style_label(hp_tag, 16, GameState.COL_RED_PRIMARY, true)
 	hp_row.add_child(hp_tag)
 
-	var bar_bg := Panel.new()
-	bar_bg.custom_minimum_size = Vector2(165, 18)
-	bar_bg.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_hp_bar_bg = Panel.new()
+	_hp_bar_bg.custom_minimum_size = Vector2(165, 18)
+	_hp_bar_bg.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_hp_bar_bg.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_hp_bar_bg.clip_contents = true
 	var bg_sb := StyleBoxFlat.new()
 	bg_sb.bg_color = Color("#DFD5C3")
 	bg_sb.set_corner_radius_all(8)
-	bar_bg.add_theme_stylebox_override("panel", bg_sb)
+	_hp_bar_bg.add_theme_stylebox_override("panel", bg_sb)
+
+	_hp_bar_trail = ColorRect.new()
+	_hp_bar_trail.color = GameState.COL_GOLD
+	_hp_bar_trail.position = Vector2(2, 2)
+	_hp_bar_trail.size = Vector2(161, 14)
+	_hp_bar_bg.add_child(_hp_bar_trail)
 
 	_hp_bar_fill = ColorRect.new()
 	_hp_bar_fill.color = GameState.COL_RED_PRIMARY
 	_hp_bar_fill.position = Vector2(2, 2)
 	_hp_bar_fill.size = Vector2(161, 14)
-	bar_bg.add_child(_hp_bar_fill)
-	hp_row.add_child(bar_bg)
+	_hp_bar_bg.add_child(_hp_bar_fill)
+	hp_row.add_child(_hp_bar_bg)
 
 	_hp_lbl = Label.new()
 	_hp_lbl.text = "100"
@@ -209,8 +295,8 @@ func _build_ui() -> void:
 	_hp_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	PaperStyle.style_label(_hp_lbl, 16, GameState.COL_DARK_INK, true)
 	hp_row.add_child(_hp_lbl)
-	hp_panel.add_child(hp_row)
-	bot_box.add_child(hp_panel)
+	_hp_panel.add_child(hp_row)
+	bot_box.add_child(_hp_panel)
 
 	# Respawn Countdown Card (center-screen when tagged out)
 	_respawn_banner = PanelContainer.new()
@@ -242,50 +328,65 @@ func _build_ui() -> void:
 	_move_stick = PaperJoystick.new()
 	_move_stick.accent_color = GameState.COL_RED_PRIMARY
 	_move_stick.is_aim_stick = false
+	_move_stick.deadzone = 0.08
 	_move_stick.anchor_left = 0.0
 	_move_stick.anchor_top = 1.0
 	_move_stick.anchor_bottom = 1.0
-	_move_stick.offset_left = 30
-	_move_stick.offset_right = 278
-	_move_stick.offset_top = -268
-	_move_stick.offset_bottom = -20
-	_move_stick.stick_changed.connect(func(v: Vector2, _active: bool):
+	_move_stick.offset_left = 20
+	_move_stick.offset_right = 304
+	_move_stick.offset_top = -280
+	_move_stick.offset_bottom = -16
+	_move_stick.stick_changed.connect(func(v: Vector2, active: bool):
 		if is_instance_valid(match_ctrl):
 			match_ctrl.touch_move_vec = v
+			match_ctrl.touch_move_active = active
 	)
 	_touch_layer.add_child(_move_stick)
 
-	# Right Aim & Auto-Fire Virtual Joystick (generous thumb landing zone!)
+	# Right Aim & Tap/Hold Auto-Fire Virtual Joystick (generous thumb landing zone!)
 	_aim_stick = PaperJoystick.new()
 	_aim_stick.accent_color = GameState.COL_GOLD
 	_aim_stick.is_aim_stick = true
+	_aim_stick.deadzone = 0.06
 	_aim_stick.anchor_left = 1.0
 	_aim_stick.anchor_right = 1.0
 	_aim_stick.anchor_top = 1.0
 	_aim_stick.anchor_bottom = 1.0
-	_aim_stick.offset_left = -278
-	_aim_stick.offset_right = -30
-	_aim_stick.offset_top = -268
-	_aim_stick.offset_bottom = -20
+	_aim_stick.offset_left = -304
+	_aim_stick.offset_right = -20
+	_aim_stick.offset_top = -280
+	_aim_stick.offset_bottom = -16
+	_aim_stick.stick_pressed.connect(func():
+		if is_instance_valid(match_ctrl):
+			match_ctrl.notify_touch_aim_tap()
+	)
 	_aim_stick.stick_changed.connect(func(v: Vector2, active: bool):
 		if is_instance_valid(match_ctrl):
 			match_ctrl.touch_aim_vec = v
-			match_ctrl.touch_firing = active and v.length() > 0.20
+			match_ctrl.touch_aim_active = active
+			match_ctrl.touch_firing = active
 	)
 	_touch_layer.add_child(_aim_stick)
 
-	# Large Tactile Paper-Cut DASH Button (above Aim Stick with notch-safe margin)
+	# Large Tactile Paper-Cut DASH Button (multi-touch safe while holding left move stick!)
 	_dash_btn = Button.new()
 	_dash_btn.text = "DASH"
 	_dash_btn.anchor_left = 1.0
 	_dash_btn.anchor_right = 1.0
 	_dash_btn.anchor_top = 1.0
 	_dash_btn.anchor_bottom = 1.0
-	_dash_btn.offset_left = -140
-	_dash_btn.offset_right = -36
-	_dash_btn.offset_top = -352
-	_dash_btn.offset_bottom = -276
+	_dash_btn.offset_left = -144
+	_dash_btn.offset_right = -32
+	_dash_btn.offset_top = -366
+	_dash_btn.offset_bottom = -290
 	PaperStyle.style_button(_dash_btn, GameState.COL_RED_PRIMARY, GameState.COL_PAPER_WHITE, 18, 22)
+	_dash_btn.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventScreenTouch:
+			var te := ev as InputEventScreenTouch
+			if te.pressed and is_instance_valid(match_ctrl):
+				match_ctrl.trigger_player_dash()
+				_dash_btn.accept_event()
+	)
 	_dash_btn.pressed.connect(func():
 		if is_instance_valid(match_ctrl):
 			match_ctrl.trigger_player_dash()
@@ -394,6 +495,9 @@ func _on_phase_changed(p: int) -> void:
 	if p != GameState.MatchPhase.PLAYING:
 		_move_stick.reset_stick()
 		_aim_stick.reset_stick()
+		_hp_flash_timer = 0.0
+		_damage_flash_frame.modulate.a = 0.0
+		_reticle_overlay.update_reticle(false, Vector2.ZERO, false, 0.0)
 
 
 func _on_score_changed(red_s: int, blue_s: int) -> void:
@@ -435,10 +539,32 @@ func _on_feed_event(text: String, accent_color: Color) -> void:
 	_feed_timer = 3.2
 
 
+func _get_hp_track_width() -> float:
+	if is_instance_valid(_hp_bar_bg) and _hp_bar_bg.size.x > 10.0:
+		return maxf(0.0, _hp_bar_bg.size.x - 4.0)
+	return 161.0
+
+
 func _on_player_hud_updated(hp: float, max_hp: float, dash_ratio: float, carrying: bool, respawn_left: float) -> void:
-	var pct := clampf(hp / maxf(1.0, max_hp), 0.0, 1.0)
-	_hp_bar_fill.size.x = 161.0 * pct
-	_hp_lbl.text = str(int(ceil(hp)))
+	var safe_max := maxf(1.0, max_hp)
+	var hp_clamped := clampf(hp, 0.0, safe_max)
+	var pct := hp_clamped / safe_max
+	var track_w := _get_hp_track_width()
+
+	if hp_clamped < _last_hp - 0.5:
+		_hp_flash_timer = 0.36
+		_hp_trail_pct = maxf(_hp_trail_pct, _hp_pct)
+	elif hp_clamped > _last_hp + 1.0:
+		_hp_trail_pct = pct
+
+	_last_hp = hp_clamped
+	_hp_pct = pct
+
+	_hp_bar_fill.size.x = track_w * pct
+	_hp_bar_fill.visible = pct > 0.001
+	_hp_bar_trail.size.x = track_w * maxf(pct, _hp_trail_pct)
+	_hp_bar_trail.visible = _hp_trail_pct > 0.001
+	_hp_lbl.text = str(int(ceil(hp_clamped)))
 	_carry_banner.visible = carrying
 	_respawn_banner.visible = respawn_left > 0.01
 	if _respawn_banner.visible:
@@ -460,17 +586,58 @@ func _on_toggle_mute() -> void:
 
 
 func _process(delta: float) -> void:
+	_hud_anim_time += delta
+
 	if _feed_timer > 0.0:
 		_feed_timer -= delta
 		if _feed_timer <= 0.0:
 			_feed_panel.visible = false
 
+	# Animate HP damage flash, trailing damage chunk, and low-HP warning pulse
+	if _hp_flash_timer > 0.0:
+		_hp_flash_timer = maxf(0.0, _hp_flash_timer - delta)
+	if _hp_trail_pct > _hp_pct:
+		_hp_trail_pct = move_toward(_hp_trail_pct, _hp_pct, delta * 0.65)
+	else:
+		_hp_trail_pct = _hp_pct
+
+	var track_w := _get_hp_track_width()
+	_hp_bar_fill.size.x = track_w * _hp_pct
+	_hp_bar_trail.size.x = track_w * _hp_trail_pct
+	_hp_bar_trail.visible = _hp_trail_pct > 0.001
+
+	var flash_t := clampf(_hp_flash_timer / 0.36, 0.0, 1.0)
+	var base_hp_col := GameState.COL_RED_PRIMARY
+	if _hp_pct < 0.35 and _hp_pct > 0.0:
+		var warn := 0.5 + 0.5 * sin(_hud_anim_time * 11.0)
+		base_hp_col = GameState.COL_RED_DARK.lerp(Color("#FF5A36"), warn)
+	_hp_bar_fill.color = base_hp_col.lerp(GameState.COL_PAPER_WHITE, flash_t * 0.82)
+	_hp_panel.modulate = Color.WHITE.lerp(Color(1.0, 0.86, 0.82, 1.0), flash_t * 0.75)
+	_damage_flash_frame.modulate.a = flash_t * 0.62
+
 	if not _root.visible or not is_instance_valid(match_ctrl) or not is_instance_valid(match_ctrl.camera_rig):
 		return
 
-	# Update clean edge-clamped offscreen flag indicators!
 	var cam := match_ctrl.camera_rig.camera
 	var vp_size := get_viewport().get_visible_rect().size
+
+	# Update Target Lock-On Reticle & Right Aim Stick visual feedback
+	var locked_t := match_ctrl.get_aim_target()
+	var preview_t := match_ctrl.get_preview_target()
+	_aim_stick.set_aim_feedback(locked_t != null, preview_t != null)
+
+	var reticle_target: Fighter = locked_t if locked_t != null else (preview_t if GameState.show_touch_controls else null)
+	if is_instance_valid(reticle_target) and cam != null:
+		var world_p := reticle_target.global_position + Vector3(0.0, 0.95, 0.0)
+		if not cam.is_position_behind(world_p):
+			var sp := cam.unproject_position(world_p)
+			_reticle_overlay.update_reticle(true, sp, locked_t != null, _hud_anim_time)
+		else:
+			_reticle_overlay.update_reticle(false, Vector2.ZERO, false, _hud_anim_time)
+	else:
+		_reticle_overlay.update_reticle(false, Vector2.ZERO, false, _hud_anim_time)
+
+	# Update clean edge-clamped offscreen flag indicators!
 	var pad := Vector2(68.0, 92.0)
 	for i in range(2):
 		var fl := match_ctrl.get_flag(i)
@@ -487,7 +654,7 @@ func _process(delta: float) -> void:
 			ptr.visible = true
 			if behind:
 				sp = vp_size - sp
-			var max_y := vp_size.y - (355.0 if GameState.show_touch_controls else 95.0)
+			var max_y := vp_size.y - (376.0 if GameState.show_touch_controls else 95.0)
 			var clamped := Vector2(
 				clampf(sp.x, pad.x, vp_size.x - pad.x - ptr.size.x),
 				clampf(sp.y, 92.0, maxf(120.0, max_y))
