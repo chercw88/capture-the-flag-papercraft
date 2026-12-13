@@ -260,7 +260,7 @@ async function boot() {
 
   window.__CTF_DEBUG = {
     ready: true,
-    version: 'v9-threejs-blender',
+    version: 'v10-threejs-blender',
     constants: {
       BASE_MOVE_SPEED,
       FLAG_CARRY_SPEED_MULT,

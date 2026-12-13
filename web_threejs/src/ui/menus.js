@@ -40,7 +40,7 @@ export class MenuUI {
 
     const pill = document.createElement('div');
     pill.className = 'pill';
-    pill.textContent = '3v3 PAPER-CRAFT PAINTBALL • v9 (4 Maps • Three.js + Blender)';
+    pill.textContent = '3v3 PAPER-CRAFT PAINTBALL • v10 (4 Maps • Three.js + Blender)';
 
     const h1 = document.createElement('h1');
     h1.className = 'hero-title';

@@ -458,7 +458,7 @@ func _physics_process(delta: float) -> void:
 				_fail("Direct manual aim failed to hit/KO enemy! is_alive=%s hp=%s" % [str(_target_enemy.is_alive), str(_target_enemy.hp)])
 
 		6:
-			# Sample velocity ramp & wall sliding + camera follow (v9 20% slower pace: dx > 1.35m in 0.70s)
+			# Sample velocity ramp & wall sliding + camera follow (v10 +25% movement speed: dx > 1.70m in 0.70s)
 			var spd := Vector2(p.velocity.x, p.velocity.z).length()
 			_vel_samples.append(spd)
 			var cam_pos := _match.camera_rig.camera.global_position
@@ -467,14 +467,14 @@ func _physics_process(delta: float) -> void:
 
 			if _phase_t >= 0.70:
 				var dx := p.global_position.x - _wall_start_x
-				if not _check(dx > 1.35, "Player snagged on barricade instead of sliding smoothly along X! dx=%s pos=%s" % [str(dx), str(p.global_position)]): return
+				if not _check(dx > 1.70, "Player snagged on barricade instead of sliding smoothly along X! dx=%s pos=%s" % [str(dx), str(p.global_position)]): return
 				if not _check(_vel_samples.size() >= 10 and _vel_samples[0] < _vel_samples[5], "Movement velocity did not ramp smoothly!"): return
-				if not _check(_max_cam_step < 0.45, "Camera follow jumped sharply during movement! max_step=%s" % str(_max_cam_step)): return
+				if not _check(_max_cam_step < 0.50, "Camera follow jumped sharply during movement! max_step=%s" % str(_max_cam_step)): return
 				print("PASS: Smooth movement velocity ramp, diagonal wall slide (dx=%.2fm), & smooth camera (max_step=%.3fm)" % [dx, _max_cam_step])
 				_setup_phase(7)
 
 		7:
-			# Dash burst & smooth ease-out + 180-deg aim flip camera smoothness (v9 20% slower: peak ~10.77, duration 0.36s)
+			# Dash burst & smooth ease-out + 180-deg aim flip camera smoothness (v10 +25% movement: peak ~13.46, duration 0.32s)
 			var spd := Vector2(p.velocity.x, p.velocity.z).length()
 			_dash_peak_speed = maxf(_dash_peak_speed, spd)
 			var cam_pos := _match.camera_rig.camera.global_position
@@ -482,9 +482,9 @@ func _physics_process(delta: float) -> void:
 			_cam_prev_pos = cam_pos
 
 			if _phase_t >= 0.50:
-				if not _check(_dash_peak_speed > 9.5, "Dash did not reach burst speed! peak=%s" % str(_dash_peak_speed)): return
-				if not _check(spd < 8.5 and spd > 3.5, "Dash did not ease smoothly back into run speed! end_spd=%s" % str(spd)): return
-				if not _check(_max_cam_step < 0.55, "Camera snapped abruptly during dash/aim flip! max_step=%s" % str(_max_cam_step)): return
+				if not _check(_dash_peak_speed > 11.8, "Dash did not reach burst speed! peak=%s" % str(_dash_peak_speed)): return
+				if not _check(spd < 9.5 and spd > 4.4, "Dash did not ease smoothly back into run speed! end_spd=%s" % str(spd)): return
+				if not _check(_max_cam_step < 0.60, "Camera snapped abruptly during dash/aim flip! max_step=%s" % str(_max_cam_step)): return
 				print("PASS: Clean dash burst (peak=%.1f -> end=%.1f u/s) & jitter-free camera follow (max_step=%.3fm)" % [_dash_peak_speed, spd, _max_cam_step])
 				_setup_phase(8)
 
@@ -515,9 +515,9 @@ func _physics_process(delta: float) -> void:
 				_setup_phase(11)
 
 		11:
-			# Track Obstacle Jump airborne parabola over Center Monument (duration 0.81s at v9 20% slower pace)!
+			# Track Obstacle Jump airborne parabola over Center Monument (duration 0.65s at v10 +25% movement speed)!
 			_dash_peak_speed = maxf(_dash_peak_speed, p.global_position.y)
-			if _phase_t > 0.90:
+			if _phase_t > 0.74:
 				if not _check(_dash_peak_speed >= 2.2, "OBSTACLE_JUMP did not reach airborne peak over cover! peak_y=%.2fm" % _dash_peak_speed): return
 				if not _check(not p.is_jumping() and is_equal_approx(p.global_position.y, 0.0), "Player did not land cleanly on arena floor! y=%.2f" % p.global_position.y): return
 				if not _check(p.global_position.x > 1.4, "OBSTACLE_JUMP failed to cross Center Monument to east side! x=%.2f" % p.global_position.x): return

@@ -44,20 +44,20 @@ export const ARENA_HALF_D = 13.4;
 export const WIN_SCORE = 3;
 export const MATCH_DURATION = 180.0;
 
-// Calibrated v9 pace: 20% slower movement & paintball speed while preserving arc, range & jump distance
-export const BASE_MOVE_SPEED = 4.57;
+// Calibrated v10 pace: +25% snappier movement speed (5.71) paired with calmer 14.4 paintball speed
+export const BASE_MOVE_SPEED = 5.71;
 export const FLAG_CARRY_SPEED_MULT = 0.87;
-export const DASH_SPEED = 10.77;
-export const DASH_DURATION = 0.36;
-export const DASH_COOLDOWN = 3.25;
+export const DASH_SPEED = 13.46;
+export const DASH_DURATION = 0.32;
+export const DASH_COOLDOWN = 2.94;
 export const FIRE_COOLDOWN = 0.40;
 export const MAX_HP = 100.0;
 export const RESPAWN_TIME = 3.5;
 export const SPAWN_SHIELD_TIME = 1.2;
 
-export const ACCEL_RATE = 9.52;
-export const TURN_RATE = 12.0;
-export const DECEL_RATE = 8.16;
+export const ACCEL_RATE = 11.9;
+export const TURN_RATE = 15.0;
+export const DECEL_RATE = 10.2;
 
 export const WATER_SPEED_MULT = 0.55;
 export const WATER_DASH_MULT = 0.65;
@@ -71,10 +71,10 @@ export const FIGHTER_HIT_RADIUS = 0.78;
 export const FLOOR_IMPACT_Y = 0.14;
 export const PAINTBALL_DAMAGE = 20.0;
 
-export const OBSTACLE_JUMP_DURATION = 0.81;
+export const OBSTACLE_JUMP_DURATION = 0.65;
 export const OBSTACLE_JUMP_PEAK_Y = 2.65;
-export const OBSTACLE_JUMP_SPEED = 7.30;
-export const OBSTACLE_JUMP_COOLDOWN = 1.25;
+export const OBSTACLE_JUMP_SPEED = 9.12;
+export const OBSTACLE_JUMP_COOLDOWN = 1.06;
 export const TWIN_SHOT_OFFSET = 0.26;
 export const TWIN_SHOT_DAMAGE = 18.0;
 export const TURBO_SPEED_MULT = 1.30;

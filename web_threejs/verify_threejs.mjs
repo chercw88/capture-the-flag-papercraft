@@ -350,11 +350,11 @@ async function main() {
       constants: window.__CTF_DEBUG.constants,
     }))()`);
 
-    assert(bootInfo.version === 'v9-threejs-blender', `Expected version 'v9-threejs-blender', got '${bootInfo.version}'`);
-    assert(bootInfo.pillText.includes('v9'), `Expected title pill to mention v9, got '${bootInfo.pillText}'`);
+    assert(bootInfo.version === 'v10-threejs-blender', `Expected version 'v10-threejs-blender', got '${bootInfo.version}'`);
+    assert(bootInfo.pillText.includes('v10'), `Expected title pill to mention v10, got '${bootInfo.pillText}'`);
     assert(bootInfo.state.autoAimEnabled === false && bootInfo.state.autoFireEnabled === false,
       `Auto-aim/fire MUST be OFF! autoAim=${bootInfo.state.autoAimEnabled}, autoFire=${bootInfo.state.autoFireEnabled}`);
-    logPass(`Booted v9 Three.js + Blender engine on Desktop 1280x720 (version=${bootInfo.version}, autoAim=false, autoFire=false)`);
+    logPass(`Booted v10 Three.js + Blender engine on Desktop 1280x720 (version=${bootInfo.version}, autoAim=false, autoFire=false)`);
 
     // Verify all 17 Blender .glb models & all 13 PBR .png textures loaded
     const models = await client.eval(`window.__CTF_DEBUG.getLoadedModels()`);
@@ -382,16 +382,16 @@ async function main() {
     }
     logPass(`All ${requiredModels.length} Blender GLB models & ${requiredTextures.length} PBR textures loaded`);
 
-    // Verify 20% slower v9 calibrated gameplay speeds
+    // Verify v10 calibrated gameplay speeds (+25% faster movement speed, calmer 14.4 paintball speed)
     const c = bootInfo.constants;
-    assert(Math.abs(c.BASE_MOVE_SPEED - 4.57) < 0.01, `Expected BASE_MOVE_SPEED=4.57, got ${c.BASE_MOVE_SPEED}`);
-    assert(Math.abs(c.DASH_SPEED - 10.77) < 0.01, `Expected DASH_SPEED=10.77, got ${c.DASH_SPEED}`);
+    assert(Math.abs(c.BASE_MOVE_SPEED - 5.71) < 0.01, `Expected BASE_MOVE_SPEED=5.71, got ${c.BASE_MOVE_SPEED}`);
+    assert(Math.abs(c.DASH_SPEED - 13.46) < 0.01, `Expected DASH_SPEED=13.46, got ${c.DASH_SPEED}`);
     assert(Math.abs(c.PAINTBALL_SPEED - 14.4) < 0.01, `Expected PAINTBALL_SPEED=14.4, got ${c.PAINTBALL_SPEED}`);
     assert(Math.abs(c.WATER_SPEED_MULT - 0.55) < 0.01, `Expected WATER_SPEED_MULT=0.55, got ${c.WATER_SPEED_MULT}`);
     assert(Math.abs(c.WATER_DASH_MULT - 0.65) < 0.01, `Expected WATER_DASH_MULT=0.65, got ${c.WATER_DASH_MULT}`);
-    assert(Math.abs(c.OBSTACLE_JUMP_SPEED - 7.30) < 0.02, `Expected OBSTACLE_JUMP_SPEED=7.30, got ${c.OBSTACLE_JUMP_SPEED}`);
+    assert(Math.abs(c.OBSTACLE_JUMP_SPEED - 9.12) < 0.02, `Expected OBSTACLE_JUMP_SPEED=9.12, got ${c.OBSTACLE_JUMP_SPEED}`);
     assert(Math.abs(c.FIGHTER_HIT_RADIUS - 0.78) < 0.02, `Expected FIGHTER_HIT_RADIUS=0.78, got ${c.FIGHTER_HIT_RADIUS}`);
-    logPass(`v9 20% slower gameplay constants verified (move=${c.BASE_MOVE_SPEED}, dash=${c.DASH_SPEED}, paintball=${c.PAINTBALL_SPEED}, waterMult=${c.WATER_SPEED_MULT})`);
+    logPass(`v10 calibrated gameplay constants verified (move=${c.BASE_MOVE_SPEED}, dash=${c.DASH_SPEED}, paintball=${c.PAINTBALL_SPEED}, waterMult=${c.WATER_SPEED_MULT})`);
 
     // Verify Title UI 4-Map Selector + Difficulty Selector + Descriptions & capture v9_title.png
     const titleUiCheck = await client.eval(`(() => {

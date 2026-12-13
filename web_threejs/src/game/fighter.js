@@ -1075,7 +1075,7 @@ export class Fighter {
     const dashTarget = (this._dashTime > 0 || this._jumpTime > 0) ? 1.0 : 0.0;
     this._dashBlend += (dashTarget - this._dashBlend) * (1 - Math.exp(-18.0 * dt));
 
-    let phaseSpeed = (2.1 + (7.4 - 2.1) * this._moveBlend) * (1.0 + 0.70 * this._dashBlend);
+    let phaseSpeed = (2.1 + (9.2 - 2.1) * this._moveBlend) * (1.0 + 0.70 * this._dashBlend);
     if (this.hasPowerup(PowerupType.TURBO)) phaseSpeed *= 1.22;
     this._walkPhase += dt * phaseSpeed;
 
