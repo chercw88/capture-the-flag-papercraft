@@ -37,12 +37,14 @@ var _hp_flash_timer: float = 0.0
 var _hud_anim_time: float = 0.0
 
 var _reticle_overlay: TargetReticleOverlay
+var _stats_panel: PanelContainer
+var _kills_val_lbl: Label
+var _captures_val_lbl: Label
 var _touch_layer: Control
 var _move_stick: PaperJoystick
 var _aim_stick: PaperJoystick
 var _dash_btn: Button
 var _dash_fill: ColorRect
-var _auto_fire_btn: Button
 var _touch_toggle_btn: Button
 var _mute_btn: Button
 
@@ -230,6 +232,53 @@ func _build_ui() -> void:
 	)
 	util_box.add_child(pause_btn)
 
+	# --- 3B. TOP-LEFT PAPER-CRAFT STATS CARD (KILLS & FLAGS CAPTURED) ---
+	_stats_panel = PanelContainer.new()
+	_stats_panel.anchor_left = 0.0
+	_stats_panel.anchor_top = 0.0
+	_stats_panel.offset_left = 14
+	_stats_panel.offset_right = 238
+	_stats_panel.offset_top = 56
+	_stats_panel.offset_bottom = 104
+	_stats_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_stats_panel.add_theme_stylebox_override("panel", PaperStyle.make_card_style(GameState.COL_PAPER_CREAM, GameState.COL_PAPER_WHITE, 14, 3, 7))
+	var stats_row := HBoxContainer.new()
+	stats_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	stats_row.add_theme_constant_override("separation", 12)
+	stats_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	var kills_box := HBoxContainer.new()
+	kills_box.add_theme_constant_override("separation", 5)
+	var k_lbl := Label.new()
+	k_lbl.text = "KILLS"
+	PaperStyle.style_label(k_lbl, 12, GameState.COL_CARDBOARD_DARK, false)
+	_kills_val_lbl = Label.new()
+	_kills_val_lbl.text = "0"
+	PaperStyle.style_label(_kills_val_lbl, 20, GameState.COL_RED_PRIMARY, true)
+	kills_box.add_child(k_lbl)
+	kills_box.add_child(_kills_val_lbl)
+	stats_row.add_child(kills_box)
+
+	var sep_lbl := Label.new()
+	sep_lbl.text = "|"
+	PaperStyle.style_label(sep_lbl, 16, GameState.COL_CARDBOARD, true)
+	stats_row.add_child(sep_lbl)
+
+	var caps_box := HBoxContainer.new()
+	caps_box.add_theme_constant_override("separation", 5)
+	var c_lbl := Label.new()
+	c_lbl.text = "FLAGS"
+	PaperStyle.style_label(c_lbl, 12, GameState.COL_CARDBOARD_DARK, false)
+	_captures_val_lbl = Label.new()
+	_captures_val_lbl.text = "0"
+	PaperStyle.style_label(_captures_val_lbl, 20, GameState.COL_BLUE_PRIMARY, true)
+	caps_box.add_child(c_lbl)
+	caps_box.add_child(_captures_val_lbl)
+	stats_row.add_child(caps_box)
+
+	_stats_panel.add_child(stats_row)
+	_root.add_child(_stats_panel)
+
 	# --- 4. BOTTOM-CENTER PLAYER HEALTH CARD + FLAG CARRIER BANNER ---
 	var bot_box := VBoxContainer.new()
 	bot_box.anchor_left = 0.5
@@ -344,12 +393,12 @@ func _build_ui() -> void:
 	)
 	_touch_layer.add_child(_move_stick)
 
-	# Right Aim & Tap/Hold Auto-Fire Virtual Joystick (generous thumb landing zone!)
+	# Right Manual Aim & Fire Virtual Joystick (crisp 360-degree manual aim!)
 	_aim_stick = PaperJoystick.new()
 	_aim_stick.accent_color = GameState.COL_GOLD
 	_aim_stick.is_aim_stick = true
 	_aim_stick.follow_thumb = false
-	_aim_stick.manual_drag_threshold_px = 26.0
+	_aim_stick.manual_drag_threshold_px = 8.0
 	_aim_stick.deadzone = 0.06
 	_aim_stick.anchor_left = 1.0
 	_aim_stick.anchor_right = 1.0
@@ -370,27 +419,6 @@ func _build_ui() -> void:
 			match_ctrl.touch_firing = active
 	)
 	_touch_layer.add_child(_aim_stick)
-
-	# One-Tap AUTO-FIRE Toggle Pill (beside DASH — effortless mobile shooting!)
-	_auto_fire_btn = Button.new()
-	_auto_fire_btn.text = "AUTO: ON"
-	_auto_fire_btn.anchor_left = 1.0
-	_auto_fire_btn.anchor_right = 1.0
-	_auto_fire_btn.anchor_top = 1.0
-	_auto_fire_btn.anchor_bottom = 1.0
-	_auto_fire_btn.offset_left = -280
-	_auto_fire_btn.offset_right = -156
-	_auto_fire_btn.offset_top = -356
-	_auto_fire_btn.offset_bottom = -296
-	PaperStyle.style_button(_auto_fire_btn, GameState.COL_FOLIAGE_MID, GameState.COL_PAPER_WHITE, 14, 18)
-	_auto_fire_btn.pressed.connect(func():
-		if is_instance_valid(match_ctrl):
-			AudioManager.play_sfx("ui_click", -8.0)
-			var on := match_ctrl.toggle_auto_fire()
-			_auto_fire_btn.text = "AUTO: ON" if on else "AUTO: OFF"
-			PaperStyle.style_button(_auto_fire_btn, GameState.COL_FOLIAGE_MID if on else GameState.COL_CARDBOARD, GameState.COL_PAPER_WHITE, 14, 18)
-	)
-	_touch_layer.add_child(_auto_fire_btn)
 
 	# Large Tactile Paper-Cut DASH Button (multi-touch safe while holding left move stick!)
 	_dash_btn = Button.new()
@@ -511,6 +539,19 @@ func _connect_signals() -> void:
 	GameState.feed_event.connect(_on_feed_event)
 	GameState.match_phase_changed.connect(_on_phase_changed)
 	GameState.player_hud_updated.connect(_on_player_hud_updated)
+	GameState.player_stats_changed.connect(_on_player_stats_changed)
+
+
+func _on_player_stats_changed(kills: int, captures: int) -> void:
+	if is_instance_valid(_kills_val_lbl):
+		_kills_val_lbl.text = str(kills)
+	if is_instance_valid(_captures_val_lbl):
+		_captures_val_lbl.text = str(captures)
+	if is_instance_valid(_stats_panel) and (kills > 0 or captures > 0):
+		_stats_panel.pivot_offset = _stats_panel.size * 0.5
+		var tw := create_tween()
+		tw.tween_property(_stats_panel, "scale", Vector2(1.09, 1.09), 0.09).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		tw.tween_property(_stats_panel, "scale", Vector2.ONE, 0.14).set_trans(Tween.TRANS_SINE)
 
 
 func _on_phase_changed(p: int) -> void:

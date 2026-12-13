@@ -654,7 +654,7 @@ func _on_tagged_out(attacker: Node3D) -> void:
 		if is_instance_valid(attacker) and attacker is Fighter:
 			var att := attacker as Fighter
 			if att.is_player:
-				GameState.player_tags += 1
+				GameState.record_player_kill()
 			GameState.feed_event.emit("%s TAGGED %s!" % [att.display_name, display_name], GameState.get_team_color(att.team))
 
 	_emit_player_hud()

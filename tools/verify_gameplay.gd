@@ -179,7 +179,7 @@ func _setup_phase(next_phase: int) -> void:
 			_player_hp_before = p.hp
 
 		4:
-			# PHASE 4: Easy touch aiming (TAP/HOLD right stick with ZERO drag) auto-locks moving enemy & lands real Paintball hits!
+			# PHASE 4: Verify auto-aim & auto-fire are genuinely OFF (facing away / off-axis does NOT snap onto enemy!)
 			_match._clear_projectiles()
 			_clear_inputs()
 			_freeze_ai_on(_target_enemy, true)
@@ -187,36 +187,34 @@ func _setup_phase(next_phase: int) -> void:
 			p.spawn_shield_timer = 0.0
 			p.global_position = Vector3(-4.5, 0.0, -4.2)
 			p.velocity = Vector3.ZERO
-			p.aim_dir = Vector3.LEFT  # Deliberately facing AWAY from enemy!
+			p.aim_dir = Vector3.LEFT  # Facing away from enemy
 
 			_target_enemy.respawn_instant()
 			_target_enemy.spawn_shield_timer = 0.0
-			_target_enemy.global_position = Vector3(2.2, 0.0, -2.5)
-			_target_enemy.move_input = Vector2(0.0, -0.55)  # Moving sideways so predictive lead matters!
+			_target_enemy.global_position = Vector3(2.2, 0.0, -4.2)
+			_target_enemy.move_input = Vector2.ZERO
 			_enemy_hp_before = _target_enemy.hp
 
-			# Simulate pressing/holding right stick WITHOUT dragging (touch_aim_vec == ZERO)
-			_match.touch_aim_vec = Vector2.ZERO
+			# Drag right stick 28 deg off-axis from +X — with auto-aim OFF, shots must follow exact manual direction (no snap!)
+			var off_ang := deg_to_rad(28.0)
+			_match.touch_aim_vec = Vector2(cos(off_ang), sin(off_ang))
 			_match.touch_aim_active = true
 			_match.touch_firing = true
-			_match.notify_touch_aim_tap()
 
 		5:
-			# PHASE 5: Easy touch aiming (OFF-AXIS DRAG ~22 deg away from enemy) magnetically snaps & hits enemy + tests KO!
+			# PHASE 5: Pure manual aim aimed directly at enemy hits, KOs enemy, and increments live Kills HUD counter!
 			_match._clear_projectiles()
 			_clear_inputs()
 			p.global_position = Vector3(-4.5, 0.0, -4.2)
 			p.velocity = Vector3.ZERO
 			_target_enemy.respawn_instant()
 			_target_enemy.spawn_shield_timer = 0.0
-			_target_enemy.hp = 20.0  # One real paintball hit should trigger KO!
+			_target_enemy.hp = 20.0  # One real paintball hit triggers KO + player kill!
 			_target_enemy.global_position = Vector3(3.5, 0.0, -4.2)  # Straight +X from player
 			_target_enemy.move_input = Vector2.ZERO
 			_target_enemy.velocity = Vector3.ZERO
 
-			# Drag right stick 22 degrees off-axis from +X (inside 34-deg assist cone!)
-			var off_ang := deg_to_rad(22.0)
-			_match.touch_aim_vec = Vector2(cos(off_ang), sin(off_ang))
+			_match.touch_aim_vec = Vector2(1.0, 0.0)
 			_match.touch_aim_active = true
 			_match.touch_firing = true
 
@@ -315,26 +313,26 @@ func _physics_process(delta: float) -> void:
 				_fail("Live FighterAI failed to hit stationary player at 6m! Player HP stayed at %s" % str(p.hp))
 
 		4:
-			# Tap/hold right-stick auto-aim (zero drag) against moving enemy
+			# Verify auto-aim is OFF: no target lock, exact manual angle preserved, enemy not hit by off-axis shot
 			if _phase_t >= 0.05:
-				if not _check(_match.get_aim_target() == _target_enemy, "Right-stick tap/hold auto-aim failed to lock onto visible enemy!"): return
-				if not _check(p.wants_fire, "Right-stick tap/hold failed to engage wants_fire!"): return
-			if _target_enemy.hp < _enemy_hp_before - 0.1:
-				print("PASS: Touch tap/hold auto-aim locked moving enemy & real Paintball hit (enemy HP ", _enemy_hp_before, " -> ", _target_enemy.hp, ")")
+				if not _check(_match.get_aim_target() == null, "Auto-aim should be OFF, but locked onto a target!"): return
+				if not _check(not _match.auto_fire_enabled and not _match.auto_aim_enabled, "Auto-aim/auto-fire flags must be false!"): return
+				var expected_dir := Vector3(cos(deg_to_rad(28.0)), 0.0, sin(deg_to_rad(28.0))).normalized()
+				if not _check(p.aim_dir.dot(expected_dir) > 0.999, "Manual aim deviated from stick direction! aim_dir=%s" % str(p.aim_dir)): return
+			if _phase_t >= 0.45:
+				if not _check(is_equal_approx(_target_enemy.hp, _enemy_hp_before), "Off-axis shot hit enemy despite auto-aim being OFF!"): return
+				print("PASS: Auto-aim & auto-fire verified OFF (pure manual aim direction preserved)")
 				_setup_phase(5)
-			elif _phase_t > 1.0:
-				_fail("Touch tap/hold auto-aim failed to land a real Paintball hit on moving enemy! Enemy HP=%s" % str(_target_enemy.hp))
 
 		5:
-			# Off-axis drag magnetic aim assist (22 deg off-axis) + real Paintball KO!
-			if _phase_t >= 0.05 and _target_enemy.is_alive:
-				if not _check(_match.get_aim_target() == _target_enemy, "Off-axis magnetic drag assist (22 deg) failed to lock onto enemy!"): return
+			# Pure manual aim aimed directly at enemy hits, KOs, and updates live HUD Kills counter!
 			if not _target_enemy.is_alive:
 				if not _check(_target_enemy.hp <= 0.0, "KO'd enemy should have 0 HP!"): return
-				print("PASS: Off-axis touch drag magnetic assist (22 deg) locked & real Paintball KO'd enemy!")
+				if not _check(GameState.player_tags >= 1 and _hud._kills_val_lbl.text == str(GameState.player_tags), "Live HUD Kills counter did not update! text=%s tags=%d" % [_hud._kills_val_lbl.text, GameState.player_tags]): return
+				print("PASS: Manual aim KO'd enemy & live HUD Kills updated -> ", _hud._kills_val_lbl.text)
 				_setup_phase(6)
 			elif _phase_t > 1.0:
-				_fail("Off-axis touch drag magnetic assist failed to hit/KO enemy! is_alive=%s hp=%s" % [str(_target_enemy.is_alive), str(_target_enemy.hp)])
+				_fail("Direct manual aim failed to hit/KO enemy! is_alive=%s hp=%s" % [str(_target_enemy.is_alive), str(_target_enemy.hp)])
 
 		6:
 			# Sample velocity ramp & wall sliding + camera follow
@@ -409,7 +407,8 @@ func _run_ctf_rules_tests() -> void:
 	p.global_position = _match.get_base_pos(GameState.Team.RED)
 	_match._evaluate_ctf_rules()
 	if not _check(GameState.scores[GameState.Team.RED] == 1, "Flag capture scoring failed!"): return
-	print("PASS: Flag capture & scoring verified (Coral 1 - 0 Cobalt)")
+	if not _check(GameState.player_captures == 1 and _hud._captures_val_lbl.text == "1", "Live HUD Flags Captured counter did not update! text=%s" % _hud._captures_val_lbl.text): return
+	print("PASS: Flag capture & live HUD Flags Captured verified (Coral 1 - 0 Cobalt, FLAGS=1)")
 
 	# 5. Winning match at 3 captures triggers VICTORY cleanly
 	GameState.scores[GameState.Team.RED] = 2

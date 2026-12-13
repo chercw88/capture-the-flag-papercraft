@@ -266,7 +266,7 @@ func _on_phase_changed(p: int) -> void:
 		_vic_title_lbl.text = "CORAL VICTORY!" if red_won else "COBALT WINS!"
 		_vic_title_lbl.add_theme_color_override("font_color", GameState.COL_RED_PRIMARY if red_won else GameState.COL_BLUE_PRIMARY)
 		_vic_score_lbl.text = "CORAL  %d   -   %d  COBALT" % [GameState.scores[0], GameState.scores[1]]
-		_vic_stats_lbl.text = "Your Captures: %d   |   Your Tags: %d   |   Returns: %d\nTeam Paint Tags: Coral %d vs Cobalt %d" % [
-			GameState.player_captures, GameState.player_tags, GameState.player_returns,
+		_vic_stats_lbl.text = "Kills: %d   |   Flags Captured: %d   |   Returns: %d\nTeam Kills: Coral %d vs Cobalt %d" % [
+			GameState.player_tags, GameState.player_captures, GameState.player_returns,
 			GameState.red_total_tags, GameState.blue_total_tags
 		]

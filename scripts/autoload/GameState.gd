@@ -11,6 +11,7 @@ signal flag_status_changed(team: int, state: String, carrier_name: String)
 signal feed_event(text: String, accent_color: Color)
 signal match_phase_changed(phase: int)
 signal player_hud_updated(hp: float, max_hp: float, dash_ratio: float, carrying_flag: bool, respawn_left: float)
+signal player_stats_changed(kills: int, captures: int)
 
 const ARENA_HALF_W: float = 20.4
 const ARENA_HALF_D: float = 13.4
@@ -104,6 +105,17 @@ func reset_match_stats() -> void:
 	blue_total_tags = 0
 	score_changed.emit(0, 0)
 	timer_changed.emit(time_left, false)
+	player_stats_changed.emit(0, 0)
+
+
+func record_player_kill() -> void:
+	player_tags += 1
+	player_stats_changed.emit(player_tags, player_captures)
+
+
+func record_player_capture() -> void:
+	player_captures += 1
+	player_stats_changed.emit(player_tags, player_captures)
 
 
 func get_team_name(team: int) -> String:
